@@ -423,11 +423,14 @@ def cmd_eval(args, cfg: Config) -> int:
     path = Path(args.tasks) if args.tasks else default
     tasks = S.read_tasks(path)
     print(f"{len(tasks)} tasks from {path}; {args.base} against {args.candidate}.", flush=True)
+    from . import timekeeper
     runs = []
     try:
-        for mode in (args.base, args.candidate):
-            print(f"Loading {mode} ({cfg.mode(mode)['model']}) and asking...", flush=True)
-            runs.append(S.run_mode(cfg, mode, tasks, say=lambda m: print(m, flush=True)))
+        with timekeeper.Timer("computer_lab", "ship check") as t:     # the Lab's Timekeeper
+            for mode in (args.base, args.candidate):
+                print(f"Loading {mode} ({cfg.mode(mode)['model']}) and asking...", flush=True)
+                runs.append(S.run_mode(cfg, mode, tasks, say=lambda m: print(m, flush=True)))
+            t.ok = True
     except RuntimeError as exc:
         print(f"Not run: {exc}")
         return 2
@@ -1087,7 +1090,6 @@ def cmd_queue(args, cfg: Config) -> int:
     elif args.action == "model":
         if not args.name:
             raise SystemExit("name the list of shapes: nemo queue model <spec.json>")
-        from . import modelkit
         try:
             doc = json.loads(Path(args.name).read_text(encoding="utf-8"))
             foreman.add([foreman.model_job(doc)])
@@ -1097,6 +1099,15 @@ def cmd_queue(args, cfg: Config) -> int:
         if not args.name:
             raise SystemExit("name the model: nemo queue print <model>")
         foreman.add([foreman.slice_job(args.name)])
+    elif args.action == "test":
+        if not args.name:
+            raise SystemExit("name the project: nemo queue test <project>")
+        foreman.add([foreman.test_job(args.name)])
+    elif args.action == "eval":
+        if not args.name or args.name not in cfg.get("modes", {}):
+            raise SystemExit("name the mode to judge: nemo queue eval <mode> [base mode]")
+        base = args.steps[0] if args.steps else "talk"
+        foreman.add([foreman.eval_job(args.name, base)])
     elif args.action == "clear":
         foreman.save([])
         print("The queue is empty.")
@@ -1255,9 +1266,11 @@ def cmd_guide(args, cfg: Config) -> int:
 
 def cmd_test(args, cfg: Config) -> int:
     """The Tester: compile the project's firmware now, and read the build."""
-    from . import tester
+    from . import tester, timekeeper
     project = _project(cfg, args.project)
-    results = tester.test(project)
+    with timekeeper.Timer("computer_lab", "firmware test") as t:   # the Lab's Timekeeper
+        results = tester.test(project)
+        t.ok = all(r.status != "FAIL" for r in results)
     for r in results:
         print(f"[{r.status:>4}] {r.name}: {r.detail}")
         for i in r.items[:8]:
@@ -1378,6 +1391,8 @@ def cmd_music(args, cfg: Config) -> int:
     found = music.tracks(cfg)
     if args.action in ("mix", "master"):
         return _mix_or_master(args, cfg, found)
+    if args.action in ("compose", "again"):
+        return _compose(args, cfg)
     if args.action == "list":
         for t in found:
             print(f"{t.artist or '-':<24} {t.album or '-':<24} {t.title}")
@@ -1460,9 +1475,35 @@ def cmd_audio(args, cfg: Config) -> int:
             print(f"  note: {p}")
         print(f"Sound Engineer: ready in {out} (see index.txt)")
         return 0
+    if args.action in ("effects", "effect"):
+        return _effect(args, cfg)
     for it in audio.listening(cfg):
         at = audio.place(cfg, it.path)
         print(f"{it.kind:<10} {it.title}" + (f"  (reached {int(at // 60)}:{int(at % 60):02d})" if at else ""))
+    return 0
+
+
+def _effect(args, cfg: Config) -> int:
+    """nemo audio effects | effect <name> [pitch=] [length=] [as=]: made by code (nemo/soundfx.py)."""
+    from . import soundfx
+    if args.action == "effects" or not args.name:
+        print("Sound effects the Sound Engineer makes by code:")
+        for line in soundfx.listing():
+            print("  " + line)
+        print("Make one: nemo audio effect <name> [pitch=0.5-2] [length=0.25-4] [as=<file name>]")
+        return 0 if args.action == "effects" else 2
+    opts = dict(f.split("=", 1) for f in args.files if "=" in f)
+    unknown = sorted(set(opts) - {"pitch", "length", "as"})
+    if unknown:
+        print(f"Not known: {', '.join(unknown)}. Choose from pitch, length, as.")
+        return 2
+    try:
+        out = soundfx.make(cfg, args.name, float(opts.get("pitch", 1)),
+                           float(opts.get("length", 1)), opts.get("as", ""))
+    except ValueError as exc:
+        print(f"Sound Engineer: {exc}.")
+        return 1
+    print(f"Sound Engineer: {args.name}, {soundfx.seconds(out):.2f} s, in {out}")
     return 0
 
 
@@ -1691,6 +1732,39 @@ def _track_path(found, name: str) -> Path | None:
     return hits[0].path if len(hits) == 1 else None
 
 
+def _compose(args, cfg) -> int:
+    """The Composer (nemo/composer.py): a new song from a description, or a kept one again."""
+    from . import composer
+    try:
+        if args.action == "again":
+            if not args.names:
+                return _which("song", "nemo music again <song>", "the music shelf's composed/")
+            name = " ".join(args.names)
+            about = next((p.with_suffix(".json") for p in composer.songs(cfg)
+                          if p.stem.lower() == name.lower()), None)
+            if about is None or not about.is_file():
+                print(f"Composer: no song called {name!r} in "
+                      f"{composer.songs(cfg)[0].parent if composer.songs(cfg) else 'composed/'}.")
+                return 1
+            song = composer.again(cfg, about)
+        else:
+            words = args.words
+            if words and Path(words).expanduser().is_file():
+                words = Path(words).expanduser().read_text(encoding="utf-8")
+            song = composer.compose(cfg, " ".join(args.names), words, args.seconds,
+                                    name=args.as_name or "", instrumental=args.instrumental)
+    except (composer.ComposerError, OSError, ValueError, KeyError) as exc:
+        print(f"Composer: {exc}.")
+        return 1
+    a = song.about
+    print(f"Composer: {song.path} ({a['seconds']:.0f} s, {a['planned'].get('bpm')} bpm, "
+          f"{a['planned'].get('keyscale')}; planned in {a['plan_s']:.0f} s, sound in "
+          f"{a['sound_s']:.0f} s)")
+    if a["asked"]["lyrics"] == "" and a["planned"].get("lyrics"):
+        print("Its own words:\n" + a["planned"]["lyrics"])
+    return 0
+
+
 def _mix_or_master(args, cfg, found) -> int:
     """The Mix Engineer and the Mastering Engineer (nemo/mixing.py)."""
     from . import crafts, mixing
@@ -1764,7 +1838,23 @@ def cmd_film(args, cfg: Config) -> int:
             if story is None:
                 print(f"Film Studio: no story called {args.name!r}; `nemo film list` shows them.")
                 return 1
+            new_plan = not F.kept(cfg, story)
             plan = F.plan_for(cfg, story)
+            if new_plan and not args.picture:
+                # D304: the Designer writes what each scene's picture shows.
+                router = Router(cfg)
+                if router.local_up():
+                    faults = F.design_pictures(plan, story, router,
+                                               say=lambda m: print(m, flush=True))
+                    if faults:
+                        print("Film Studio: the Designer's words could not be used ("
+                              + "; ".join(faults) + "); scenes are painted from a sentence each.")
+                    else:
+                        F.save_plan(cfg, plan)
+                else:
+                    print("Film Studio: no language model is loaded, so each scene is painted "
+                          "from one of its sentences. For pictures the Designer writes: "
+                          f"nemo mode {modes.suggest('story')}", flush=True)
             if args.picture:
                 for s in plan.scenes:
                     s.picture = str(Path(args.picture).expanduser())
@@ -1797,6 +1887,114 @@ def cmd_film(args, cfg: Config) -> int:
     for n in made.notes:
         print(n)
     print(f"Film: {made.film}" + (f"\nSubtitles: {made.subtitles}" if made.subtitles else ""))
+    print("The Theatre lists it with the videos.")
+    return 0
+
+
+def cmd_anime(args, cfg: Config) -> int:
+    """The Anime Studio: a short from a plan you approve (nemo/anime.py)."""
+    from . import anime as A
+    from . import filmstudio as F
+    title = " ".join(args.name or []).strip()
+    try:
+        if args.action == "list":
+            found = A.projects(cfg)
+            for d in found:
+                try:
+                    plan = A.load(d / "anime.yml")
+                    print(f"{plan.title}: {len(plan.shots)} shot(s)"
+                          + ("  (draft)" if plan.draft else ""))
+                except A.AnimeError as exc:
+                    print(f"{d.name}: {exc}")
+            if not found:
+                print("Anime Studio: no plans yet. nemo anime new \"<title>\" writes one to "
+                      "change, or nemo anime story <story> drafts one from a Library story.")
+            return 0
+        if not title:
+            return _which("plan" if args.action != "story" else "story",
+                          f"nemo anime {args.action} <title>",
+                          "`nemo anime list`" if args.action != "story" else "`nemo film list`")
+        if args.action in ("new", "story"):
+            if args.action == "new":
+                plan = A.example(title)
+            else:
+                story = next((d for d in F.stories(cfg) if d.name.lower() == title.lower()), None)
+                if story is None:
+                    print(f"Anime Studio: no story called {title!r}; `nemo film list` shows them.")
+                    return 1
+                plan = A.from_story(story)
+            path = A.plan_file(cfg, plan.title)
+            if path.is_file() and not args.force:
+                print(f"Anime Studio: {plan.title!r} has a plan already ({path}); "
+                      "--force writes over it.")
+                return 1
+            if args.action == "story" and not args.by_code:
+                # D304: the Designer writes the looks, places and pictures.
+                router = Router(cfg)
+                if not router.local_up():
+                    want = modes.suggest("story")
+                    _event(args, stage="anime", state="needs_model", mode=want)
+                    print("The Anime Studio's Designer needs the language model for the looks, "
+                          f"places and pictures. Load one with: nemo mode {want}  "
+                          "(or --by-code for a bare draft to write by hand)", flush=True)
+                    return 3
+                faults = A.design(plan, story, router, say=lambda m: print(m, flush=True))
+                if faults:
+                    print("Anime Studio: the Designer's words could not be used ("
+                          + "; ".join(faults) + "); the plan is a draft for you to write.",
+                          flush=True)
+            path = A.save(cfg, plan)
+            print(f"Plan written: {path}")
+            for c in plan.cast.values():
+                print(f"  {c.name}: " + (f"Kokoro's {c.speaker}" if c.speaker else
+                                         f"Nemo's voice, {c.pitch:+g} semitones")
+                      + (" (a guess: the story does not say he or she)" if c.guessed else ""))
+            if plan.draft or args.action == "new":
+                print(f"Change it, then: nemo anime check \"{plan.title}\"")
+            else:
+                review = A.check(plan, cfg)
+                for line in A.describe(plan, review):
+                    print(line)
+                for n in review.notes:
+                    print(f"  note: {n}")
+                for n in review.problems:
+                    print(f"  STOP: {n}")
+                print(f"Read it, change what you like, then: nemo anime make \"{plan.title}\"")
+            return 0
+        path = A.find(cfg, title)
+        if path is None:
+            print(f"Anime Studio: no plan called {title!r}; `nemo anime list` shows them.")
+            return 1
+        plan = A.load(path)
+        music = A.find_music(cfg, plan.music)
+        review = A.check(plan, cfg, music_found=(music is not None) if plan.music else None)
+        if args.action == "check":
+            for line in A.describe(plan, review):
+                print(line)
+            for n in review.notes:
+                print(f"  note: {n}")
+            for n in review.problems:
+                print(f"  STOP: {n}")
+            print("Ready: nemo anime make \"%s\"" % plan.title if review.ok
+                  else f"Not ready: change {path} and check again.")
+            return 0 if review.ok else 1
+        use = {}
+        for spec in args.take or []:
+            name, _, n = spec.partition("=")
+            if not n.isdigit():
+                print("Anime Studio: --take is shot=number, such as ada=1 (the first is 0)")
+                return 1
+            use[name] = int(n)
+        made = A.make(cfg, plan, paint=not args.quick, retake=args.retake or "",
+                      music_path=music, use_take=use)
+    except (A.AnimeError, F.FilmError, OSError, RuntimeError) as exc:
+        print(f"Anime Studio: {exc}.")
+        return 1
+    for n in made.notes:
+        print(n)
+    print(f"Film: {made.film}")
+    print(f"Subtitles: {made.subtitles}")
+    print(f"Sheets, keyframes and rejected takes: {A.studio(cfg, plan.title)}")
     print("The Theatre lists it with the videos.")
     return 0
 
@@ -1871,12 +2069,19 @@ def cmd_studio(args, cfg: Config) -> int:
             return 1
         from . import modes
         want = G.model_mode(cfg) if G.kind_of(words) is None else None
+        staged = None
+        if want:
+            # D311: its pictures first, while the GPU is free (the model takes 3.4 GB).
+            if modes.current().running:
+                modes.stop()
+            staged = G.paint_ahead(cfg, words, say=lambda m: print(m, flush=True))
         if want and modes.current().name != want:
             ok, said = modes.start(cfg, want)
             print(f"Game Studio: {said}", flush=True)
         router = Router(cfg) if modes.current().running else None
         try:
-            made = G.make(cfg, words, router, say=lambda m: print(m, flush=True))
+            made = G.make(cfg, words, router, say=lambda m: print(m, flush=True),
+                          art_from=staged)
         except G.StudioError as exc:
             print(f"Game Studio: {exc}.")
             return 1
@@ -2531,9 +2736,11 @@ def main(argv: list[str] | None = None) -> int:
     ar.add_argument("action", nargs="?", default="count", choices=["count", "clear"])
     qu = sub.add_parser("queue", help="the Foreman: queue long jobs and run them")
     qu.add_argument("action", nargs="?", default="list",
-                    choices=["list", "add", "story", "cover", "model", "print", "run", "clear"])
+                    choices=["list", "add", "story", "cover", "model", "print", "test", "eval",
+                             "run", "clear"])
     qu.add_argument("name", nargs="?",
-                    help="the project or story; model: a JSON list of shapes; print: the model")
+                    help="the project or story; model: a JSON list of shapes; print: the model; "
+                         "test: the project; eval: the mode judged (then the base, default talk)")
     qu.add_argument("steps", nargs="*", help="add: the steps (default: all but the brief)")
     qu.add_argument("--department", help="list: only this department's jobs")
 
@@ -2599,6 +2806,19 @@ def main(argv: list[str] | None = None) -> int:
     fm.add_argument("--no-open", action="store_true",
                     help="edit: make the FilmCraft project, do not open it")
     fm.add_argument("--fps", type=int, default=24, help="animate: frames a second (OpenToonz's 24)")
+    an = sub.add_parser("anime", help="the Anime Studio: a short from a plan you approve")
+    an.add_argument("action", nargs="?", default="list",
+                    choices=["list", "new", "story", "check", "make"])
+    an.add_argument("name", nargs="*", help="new/check/make: the title; story: a Library story")
+    an.add_argument("--quick", action="store_true", help="make: cards, no painting")
+    an.add_argument("--retake", help="make: paint this shot again with a new seed "
+                                     "(the old one is kept in rejected/)")
+    an.add_argument("--take", nargs="*", help="make: go back to a take, shot=n (0 is the first); "
+                                         "it paints that take again, the same picture")
+    an.add_argument("--force", action="store_true", help="new/story: write over a plan")
+    an.add_argument("--by-code", action="store_true",
+                    help="story: no language model; looks, places and pictures left to you")
+    an.add_argument("--json", action="store_true", help="progress events for the window")
     rb = sub.add_parser("rebuild", help="the Computer Lab's Rebuilder: open Craft Anything "
                                         "(your own signed-in agent builds)")
     rb.add_argument("action", nargs="?", default="open", choices=["open", "doctor"])
@@ -2617,15 +2837,25 @@ def main(argv: list[str] | None = None) -> int:
     be.add_argument("--seconds", type=float, default=10.0, help="listen: how long")
     be.add_argument("--baud", type=int, help="listen: the speed (default: platformio.ini's, or 115200)")
     au = sub.add_parser("audio", help="Audio: audiobooks from stories, SD cards, the listening shelf")
-    au.add_argument("action", nargs="?", default="list", choices=["list", "narrate", "card"])
-    au.add_argument("name", nargs="?", help="narrate: the story; card: the card's name")
-    au.add_argument("files", nargs="*", help="card: the sounds, in order")
+    au.add_argument("action", nargs="?", default="list",
+                    choices=["list", "narrate", "card", "effects", "effect"])
+    au.add_argument("name", nargs="?", help="narrate: the story; card: the card's name; "
+                                            "effect: which (see 'nemo audio effects')")
+    au.add_argument("files", nargs="*", help="card: the sounds, in order; "
+                                             "effect: pitch=<x> length=<x> as=<file name>")
     mu = sub.add_parser("music", help="the Music Room: play, cast, playlists")
     mu.add_argument("action", nargs="?", default="list",
-                    choices=["list", "play", "cast", "save", "mix", "master"])
+                    choices=["list", "play", "cast", "save", "mix", "master", "compose",
+                             "again"])
     mu.add_argument("names", nargs="*",
                     help="tracks, artists, albums or a playlist; save: the playlist's name first; "
-                         "mix: its name, stems, name=+dB; master: track, reference")
+                         "mix: its name, stems, name=+dB; master: track, reference; "
+                         "compose: what the song is like; again: a composed song's name")
+    mu.add_argument("--words", help="compose: the words to sing, or a text file of them "
+                                    "(none given: the Composer writes its own)")
+    mu.add_argument("--instrumental", action="store_true", help="compose: no singing")
+    mu.add_argument("--seconds", type=int, default=30, help="compose: how long (10-240)")
+    mu.add_argument("--as", dest="as_name", help="compose: the song's file name")
     mu.add_argument("--to", help="the Chromecast's name, when there is more than one")
     gm = sub.add_parser("games", help="Gaming: your retro games and their emulators")
     gm.add_argument("action", nargs="?", default="list", choices=["list", "play", "emulators"])
@@ -2680,7 +2910,7 @@ def main(argv: list[str] | None = None) -> int:
                "part": cmd_part, "store": cmd_store, "backup": cmd_backup,
                "clinic": cmd_clinic, "theatre": cmd_theatre, "games": cmd_games,
                "music": cmd_music, "audio": cmd_audio, "bench": cmd_bench,
-               "print": cmd_print, "guide": cmd_guide, "film": cmd_film, "studio": cmd_studio, "rebuild": cmd_rebuild,
+               "print": cmd_print, "guide": cmd_guide, "film": cmd_film, "anime": cmd_anime, "studio": cmd_studio, "rebuild": cmd_rebuild,
                "home": cmd_home, "comms": cmd_comms, "update": cmd_update, "wood": cmd_wood,
                "science": cmd_science,
                "staff": cmd_staff, "times": cmd_times, "lookup": cmd_lookup,

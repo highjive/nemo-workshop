@@ -445,11 +445,19 @@ class PromptWindow(tk.Toplevel):
             if r is None:
                 from ..router import Router
                 r = Router(self.app.cfg)
-            box["reply"] = companion.reply(r, request, self._history)
+            box["reply"] = companion.reply(r, request, self._history, load=load)
+
+        def load():
+            """D292: no model answered, so load the talk mode (said while it loads)."""
+            from .. import modes
+            box["loading"] = True
+            return modes.start(self.app.cfg, modes.suggest(companion.TASK))
         t = threading.Thread(target=work, daemon=True); t.start()
 
         def wait():
             if t.is_alive():
+                if box.pop("loading", False):
+                    self.tell("Loading the talk model first. This can take a minute...")
                 self._talk_job = self.after(300, wait); return
             self._talk_job = None
             self.glow.set_busy(False)
@@ -471,6 +479,7 @@ class PromptWindow(tk.Toplevel):
         wait()
 
     def show_department(self, request: str, key: str, words: list[str]):
+        from ..asks import called
         from ..staff import DEPARTMENTS
         self.hide_department()
         side = self.glow.side
@@ -489,7 +498,7 @@ class PromptWindow(tk.Toplevel):
                      font=self.app.fonts["title"]).pack(pady=20)
         why = (f"for “{', '.join(dict.fromkeys(words))}”" if words
                else "as it is a thing to design and build" if key == "workshop" else "")
-        tk.Label(frame, text=f"The {DEPARTMENTS[key].name} {why}".rstrip() + ".", bg="#21170F",
+        tk.Label(frame, text=f"{called(key)[:1].upper()}{called(key)[1:]} {why}".rstrip() + ".", bg="#21170F",
                  fg="#E8D6AE", font=self.app.fonts["body"], wraplength=width - 30).pack(pady=(6, 2))
         row = tk.Frame(frame, bg="#21170F"); row.pack(pady=(2, 8))
         ttk.Button(row, text="Go there", style="Primary.TButton",

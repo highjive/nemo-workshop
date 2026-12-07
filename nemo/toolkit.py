@@ -62,16 +62,28 @@ def _image_engine(cfg):
     return True, f"{t.engine.name}, {t.model.name}" + (", TAESD" if t.taesd else "")
 
 
+def _composer(cfg):
+    from . import composer
+    gone = composer.missing(cfg)
+    if gone:
+        return False, gone
+    return True, f"{composer.engine(cfg)}, models in {composer.models(cfg)}"
+
+
 def _hearing(cfg):
     from . import speech
     ok, why = speech.available()
     if ok and speech.whisper() is not None:
         return True, "Whisper (small.en) on the GPU"
+    if ok and speech.parakeet() is not None:
+        return True, "Parakeet TDT 110M, listening for the parts library's words"
     return ok, "Vosk and its English model" if ok else why
 
 
 def _voice(cfg):
-    from . import voice
+    from . import neural_voice, voice
+    if neural_voice.choose("live") is not None:            # Nemo's own (2026-12-05)
+        return True, "Nemo's own voice: " + neural_voice.describe()
     kind, where = voice.engine()
     return (True, {"sapi": "Windows voices", "espeak": "espeak-ng"}[kind]) if kind else (False, where)
 
@@ -158,6 +170,12 @@ def _node(cfg):
     import shutil
     node = shutil.which("node")
     return (True, node) if node else (False, "Node.js is not installed")
+
+
+def _solidcraft(cfg):
+    from . import fitcheck
+    p = fitcheck.cli()
+    return (True, str(p)) if p else (False, fitcheck.NOT_INSTALLED.removeprefix("not checked: "))
 
 
 def _kicad_pcbnew(cfg):
@@ -501,6 +519,7 @@ NEEDS: dict[str, tuple[Need, ...]] = {
                           _module("rtree", "it measures the case's walls")),
     "workshop.inspector": (Need("Harper (spelling)", _harper),),
     "workshop.clerk": (),                     # code only: the Brief tab's lists
+    "workshop.fitter": (Need("SolidCraft (solidcraft-cli)", _solidcraft),),
     "workshop.woodworker": (),                # code only: plans by arithmetic
     "workshop.foreman": (_place("the queue", _queue_home),
                          model("design"), model("talk")),
@@ -514,8 +533,8 @@ NEEDS: dict[str, tuple[Need, ...]] = {
     "computer_lab.tester": (_program("pio", "PlatformIO, which compiles the firmware"),
                             Need("board toolchains", _boards)),
     "computer_lab.technician": (model("design"), model("talk"), model("build")),
-    "computer_lab.foreman": (not_built("the Computer Lab's own queue"),),
-    "computer_lab.timekeeper": (not_built("the Computer Lab's own timings"),),
+    "computer_lab.foreman": (_place("the queue", _queue_home), model("build")),
+    "computer_lab.timekeeper": (Need("the model logs", _model_logs),),
     # The Theatre (gone through 2026-10-21)
     "theatre.projectionist": (Need("VLC", _vlc), Need("casting", _caster)),
     "theatre.streamer": (Need("Chrome", _chrome),),
@@ -541,6 +560,8 @@ NEEDS: dict[str, tuple[Need, ...]] = {
     "music.mixer": (_craft("soundcraft"), _module("soundfile", "it measures each stem"),
                     _place("the music shelf", _music_shelf)),
     "music.mastering": (_module("matchering", "it masters a track to a reference"),),
+    "music.composer": (Need("ACE-Step (acestep.cpp and its models)", _composer),
+                       _place("the music shelf", _music_shelf)),
     # Audio (built 2026-10-21)
     "audio.narrator": (Need("a voice", _voice), _place("audiobooks", _audio_shelf)),
     "audio.recorder": (Need("a recorder", _microphone), _place("recordings", _audio_shelf)),
@@ -563,6 +584,8 @@ NEEDS: dict[str, tuple[Need, ...]] = {
     "film.writer": (_module("PIL", "it draws the title and credits cards"),),
     "film.animator": (_craft("opentoonz"), Need("ffmpeg", _ffmpeg)),
     "film.finisher": (_craft("filmcraft"),),
+    "film.anime": (Need("the image engine", _image_engine), Need("a voice", _voice),
+                   Need("ffmpeg", _ffmpeg), _place("the videos shelf", _videos_shelf)),
     # Home (built 2026-10-22)
     "home.surveyor": (_module("zeroconf", "it hears what devices announce; pychromecast brings it"),),
     "home.gatekeeper": (_place("the permissions", _queue_home),),

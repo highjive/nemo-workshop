@@ -70,6 +70,12 @@ DEFAULTS: dict[str, Any] = {
         # MB (its own default is 8192). Inside the 300 MB margin modes.start
         # adds to every mode's figure.
         "cache_ram_mb": 256,
+        # The type the model's working memory (its KV cache) is kept in:
+        # "f16" as llama.cpp keeps it, or "q8_0", about half the size (both K
+        # and V; V needs flash attention, which is then asked for). From
+        # XDA's settings advice, 2026-11-24; see nemo/modes.py KV_TYPES. A
+        # mode's own "kv_cache" (under modes:) wins over this.
+        "kv_cache": "f16",
     },
     # Which brain handles which kind of work. The whole point of this file.
     "routing": {
@@ -89,7 +95,9 @@ DEFAULTS: dict[str, Any] = {
     # it -- reserved up front, because discovering the shortfall after KiCad
     # has loaded means the OOM killer picks, not you.
     "modes": {
-        "design": {"model": "qwen3-4b", "ctx": 8192,
+        # kv_cache q8_0 (owner, 2026-11-24): about half the KV memory; Nemo's
+        # eval SHIP for design (44/48 against 42), nemo/modes.py KV_TYPES.
+        "design": {"model": "qwen3-4b", "ctx": 8192, "kv_cache": "q8_0",
                    "ram_mb": 2500, "tools_mb": 1400},
         "build": {"model": "qwen2.5-coder-3b", "ctx": 8192,
                   "ram_mb": 2000, "tools_mb": 900},
@@ -112,7 +120,9 @@ DEFAULTS: dict[str, Any] = {
     # whole pipeline ran with 891 MB to spare (about 3.3 GB used). The
     # Linux figures above and roomy and deep below are still estimates.
     "modes_windows": {
-        "design": {"model": "qwen3-4b", "ctx": 4096,
+        # kv_cache q8_0 (owner, 2026-11-24): about half the KV memory; Nemo's
+        # eval SHIP for design (44/48 against 42), nemo/modes.py KV_TYPES.
+        "design": {"model": "qwen3-4b", "ctx": 4096, "kv_cache": "q8_0",
                    "ram_mb": 3200, "tools_mb": 300},
         "build": {"model": "qwen2.5-coder-3b", "ctx": 4096,
                   "ram_mb": 2100, "tools_mb": 700},
@@ -142,7 +152,7 @@ DEFAULTS: dict[str, Any] = {
     # model and the CUDA engine is installed, else the laptop's tables
     # above. laptop or desktop forces one (nemo/machine.py).
     "machine": "auto",
-    # The desktop: every layer on the GPU (CUDA build of b11175, -ngl 99,
+    # The desktop: every layer on the GPU (CUDA build, machine.CUDA_BUILD; -ngl 99,
     # --load-mode none). MEASURED on an i5-12400F + RTX 3050 8 GB, 16 GB
     # DDR4, 2026-11-04, each server loaded and read after it answered:
     #   qwen3-8b          ctx 16384: 779 MB RAM, 6964 MiB GPU, 40 tokens/s written,

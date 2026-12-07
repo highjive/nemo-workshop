@@ -173,6 +173,15 @@ class TestTheInstallerFetchesTheSameEngine(unittest.TestCase):
         block = text[text.index("$CudaFiles = @("):text.index("$CudaFiles = @(") + 600]
         pinned = set(re.findall(r'file = "([^"]+)"; sha256 = "([0-9a-f]{64})"; bytes = (\d+)', block))
         self.assertEqual(pinned, {(f, h, str(b)) for f, b, h in machine.CUDA_ENGINE})
+        # 2026-11-24: the CUDA engine has its own build, so the step must fetch
+        # from it, not from the CPU's $LlamaBuild, and know an older one by build.txt.
+        self.assertIn(f'$LlamaCudaBuild = "{machine.CUDA_BUILD}"', text)
+        self.assertIn(f'$LlamaBuild  = "{machine.CPU_BUILD}"', text)
+        self.assertIn("releases/download/$LlamaCudaBuild/", text)
+        self.assertNotIn("releases/download/$LlamaBuild/$($c.file)", text)
+        for f, _, _ in machine.CUDA_ENGINE:
+            self.assertTrue(f.startswith(("llama-" + machine.CUDA_BUILD + "-", "cudart-")), f)
+        self.assertIn('-ne "$LlamaCudaBuild-cuda-$CudaVersion"', text)
         self.assertIn("$NvidiaMiB -ge 7000", text)
         self.assertEqual(machine.DESKTOP_MIN_VRAM_MIB, 7000)
 

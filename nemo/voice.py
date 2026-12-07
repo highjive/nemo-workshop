@@ -15,6 +15,11 @@ them can be run as a command.
 
 Speaking is one at a time: a new sentence stops the one before.
 NEMO_VOICE=off (the test sandbox) keeps it silent; writing to a file still works.
+
+Nemo's own voice comes first where it is installed (owner, 2026-12-05;
+nemo/neural_voice.py): Kitten speaks live, Kokoro's George narrates (whole=True,
+into files). The system's voice above is what is left when it is not there, or
+when it fails: a call that the neural voice could not finish is said again by it.
 """
 from __future__ import annotations
 
@@ -111,20 +116,76 @@ def stop() -> None:
     _current = None
 
 
+def _neural(role: str, words: str, wav: Path | None, speaker: str = "") -> subprocess.Popen:
+    """Nemo's own voice, in its own process (nemo/neural_voice.py): the words on
+    standard input, never the command line."""
+    here = str(Path(__file__).resolve().parent.parent)
+    env = dict(os.environ, NEMO_WAV=str(wav) if wav else "", NEMO_SPEAKER=speaker,
+               PYTHONPATH=os.pathsep.join(p for p in (here, os.environ.get("PYTHONPATH", "")) if p))
+    proc = subprocess.Popen([sys.executable, "-m", "nemo.neural_voice", role, str(_rate)],
+                            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, env=env,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    proc.stdin.write(words.encode("utf-8"))
+    proc.stdin.close()
+    return proc
+
+
+def which(whole: bool = False) -> str:
+    """The voice that would speak: Nemo's own, or the system's."""
+    from . import neural_voice
+    pick = neural_voice.choose("narrator" if whole else "live")
+    if pick is not None:
+        return next(d for m, _, d in neural_voice.ROLES.values() if m == pick[0])
+    kind, where = engine()
+    return {"sapi": "Windows' own voice", "say": "the Mac's own voice",
+            "espeak": "espeak-ng"}.get(kind or "", where)
+
+
 def speak(text: str, *, wav: Path | None = None, wait: bool = False,
-          whole: bool = False) -> tuple[bool, str]:
+          whole: bool = False, speaker: str = "") -> tuple[bool, str]:
     """Say `text` aloud (or into `wav`). Returns (started, why not).
-    `whole`: all of it, not cut at LIMIT (the Narrator, into a file)."""
+    `whole`: all of it, not cut at LIMIT (the Narrator, into a file).
+    `speaker`: one of Kokoro's voices (an anime character's); refused, never
+    said in another voice, where Kokoro is not here."""
     global _current
     words = plain(text, whole)
     if not words:
         return False, "nothing to say"
     if os.environ.get("NEMO_VOICE") == "off" and wav is None:
         return False, "the voice is off here (NEMO_VOICE=off)"   # the test sandbox
+    stop()
+    from . import neural_voice
+    if speaker:
+        if neural_voice.speaker_id(speaker) is None:
+            return False, f"{speaker!r} is not one of Kokoro's English voices"
+        if not neural_voice.can_cast():
+            return False, f"Kokoro, whose voice {speaker} is, is not installed here"
+        whole, wait = True, True
+    role = "narrator" if whole else "live"
+    if neural_voice.choose(role) is not None:
+        try:
+            _current = _neural(role, words, wav, speaker)
+        except OSError:
+            _current = None
+        if _current is not None:
+            if not wait:
+                return True, ""
+            try:
+                rc = _current.wait(timeout=3600 if whole else 300)
+            except subprocess.TimeoutExpired:
+                stop()
+                return False, "Nemo's voice took too long"
+            if rc == 0 and (wav is None or Path(wav).is_file()):
+                return True, ""
+            _current = None              # it could not: the system's voice says it
+            if speaker:                  # ...but never a character's line
+                return False, f"Kokoro could not say it in {speaker}'s voice (code {rc})"
+    elif speaker:
+        return False, f"Kokoro, whose voice {speaker} is, is not installed here"
     kind, where = engine()
     if kind is None:
         return False, where
-    stop()
     try:
         if kind == "sapi":
             env = dict(os.environ, NEMO_SAY=words, NEMO_WAV=str(wav) if wav else "",

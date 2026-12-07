@@ -1,0 +1,10 @@
+# The Anime Studio's scissors (nemo/cutout.py, D305): onnxruntime runs isnet-anime.
+# NemoDoc (Windows, Python 3.14) and build-iso (NemoIso, Python 3.13) install with
+#   pip install --no-deps --require-hashes -r cutout-requirements.txt
+# (numpy is there already; what the cut-out uses of onnxruntime needs nothing more).
+# Hashes are PyPI's own (2026-12-06): the cp314 Windows and cp313 manylinux x86-64 wheels.
+onnxruntime==1.32.0 \
+    --hash=sha256:2b08ee990d00ab2ee129c5e039f7339963335a4d76f5bd22bfb4f896ae1cec0a \
+    --hash=sha256:02ea12a28c069ea8510093d95a7f6ff8126bfd9fc5c0d3381c03b80fb2b424ba
+flatbuffers==25.12.19 \
+    --hash=sha256:7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4

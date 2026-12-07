@@ -41,8 +41,10 @@ class Tool:
 
 
 def _llama():
-    from .machine import CUDA_BUILD
-    return CUDA_BUILD
+    # The CPU engine: every machine has it. The desktop's CUDA engine has been
+    # on a newer build since 2026-11-24 (machine.CUDA_BUILD).
+    from .machine import CPU_BUILD
+    return CPU_BUILD
 
 
 def _sd():
@@ -114,6 +116,11 @@ def _cadcraft():
     return VERSION
 
 
+def _solidcraft():
+    from .fitcheck import VERSION
+    return VERSION
+
+
 def _craft(key: str):
     """A nemo/crafts.py program's pinned version, if it is installed here."""
     def ours():
@@ -145,6 +152,8 @@ TOOLS = (
          "npm:rea-agents", SEMVER, _rea),
     Tool("cadcraft", "CADCraft (the Workshop's drawings)", "workshop",
          "github:storytold/cadcraft", SEMVER, _cadcraft),
+    Tool("solidcraft", "SolidCraft (the Workshop's Fitter)", "workshop",
+         "github:tangency-labs/solidcraft", SEMVER, _solidcraft),
     Tool("wordcraft", "WordCraft (books and the pack PDF)", "library",
          "github:storytold/wordcraft", SEMVER, _wordcraft),
     Tool("soundcraft", "SoundCraft (the Mix Engineer)", "music",

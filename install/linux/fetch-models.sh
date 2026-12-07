@@ -10,6 +10,8 @@
 #   fetch-models.sh --all        those and Deep mode's 8B model as well
 #   fetch-models.sh artist       only the Artist's image model and decoder
 #   fetch-models.sh --no-artist  the everyday models without the Artist's
+#   fetch-models.sh music        only the Composer's four music models (5.6 GB);
+#                                never fetched unless named
 #
 # Nothing is fetched unless this is run: the ISO carries no model.
 #
@@ -25,12 +27,24 @@ set -eu
 DEST="${NEMO_HOME:-$HOME/.nemo}/models"
 BASE="https://huggingface.co"
 ARTIST_DEST="${NEMO_ARTIST:-/opt/nemo/artist}"
+MUSIC_DEST="${NEMO_MUSIC_MODELS:-/opt/nemo/acestep/models}"
 
 # file|url|sha256|bytes -- nemo/artist.py's SOURCES, and the same files
 # NemoDoc.ps1 fetches on Windows; a test holds the three together
 ARTIST="$(cat <<'EOF'
 "sd_turbo-f16-q8_0.gguf|https://huggingface.co/Green-Sky/SD-Turbo-GGUF/resolve/main/sd_turbo-f16-q8_0.gguf|d50be7655f0a554cf8041c145d88b210bd5f3c545423119dee62ae08cae51580|2023745376"
 "taesd.safetensors|https://huggingface.co/madebyollin/taesd/resolve/main/diffusion_pytorch_model.safetensors|db169d69145ec4ff064e49d99c95fa05d3eb04ee453de35824a6d0f325513549|9793292"
+EOF
+)"
+
+# file|url|sha256|bytes -- nemo/composer.py's SOURCES (ACE-Step 1.5, MIT), the same
+# files NemoDoc.ps1 fetches; a test holds the three together. 5.6 GB: on a live boot
+# keep them on the stick (Nemo\models\music, read in place) or C:\Nemo\models\music.
+MUSIC="$(cat <<'EOF'
+"Qwen3-Embedding-0.6B-Q8_0.gguf|https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/main/Qwen3-Embedding-0.6B-Q8_0.gguf|972f23255e46adfe744a0eb9a0039f3c63988f65753b0968d776e8b27168c321|784144960"
+"acestep-5Hz-lm-1.7B-Q8_0.gguf|https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/main/acestep-5Hz-lm-1.7B-Q8_0.gguf|726f99a82f050b32ebc5c5e36acaa9d7acd06bfe5e579a62b00e0d0d6d0b7ec6|1975837568"
+"acestep-v15-turbo-Q8_0.gguf|https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/main/acestep-v15-turbo-Q8_0.gguf|288f708a61cfc241013a98a62f98ba331f83fe34d0d3559acdd9b0f6a2f7cd6b|2549528000"
+"vae-BF16.gguf|https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/main/vae-BF16.gguf|0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8|337420928"
 EOF
 )"
 
@@ -57,36 +71,41 @@ for arg in "$@"; do
 done
 case " $want " in
     *" artist "*) ;;
+    " music ") ;;
     "  ") ;;
     *) artist=0 ;;                                 # names given, artist not one
 esac
 
-fetch_artist() {        # 0 if all there; prints what it did
+fetch_artist() { fetch_pinned artist "$ARTIST_DEST" "$ARTIST" "C:\\Nemo\\artist"; }
+fetch_music() { fetch_pinned music "$MUSIC_DEST" "$MUSIC" "C:\\Nemo\\models\\music"; }
+
+fetch_pinned() {        # fetch_pinned <label> <folder> <list> <Windows copy>: 0 if all there
+    label="$1" into="$2" list="$3" windows="$4"
     rc=0
-    mkdir -p "$ARTIST_DEST" || { echo "FAILED artist: cannot write $ARTIST_DEST" >&2; return 1; }
+    mkdir -p "$into" || { echo "FAILED $label: cannot write $into" >&2; return 1; }
     while IFS='|' read -r file url sha bytes; do
         [ -n "$file" ] || continue
-        out="$ARTIST_DEST/$file"
+        out="$into/$file"
         if [ -s "$out" ] && [ "$(wc -c < "$out" | tr -d ' ')" = "$bytes" ]; then
-            echo "have   artist $file"
+            echo "have   $label $file"
             continue
         fi
         part="$out.unchecked"
         have=0
         [ -f "$part" ] && have="$(wc -c < "$part" | tr -d ' ')"
-        free_kb="$(df -Pk "$ARTIST_DEST" | awk 'NR==2 {print $4}')"
+        free_kb="$(df -Pk "$into" | awk 'NR==2 {print $4}')"
         need_kb=$(( (bytes - have) / 1024 + 524288 ))
         if [ "${free_kb:-0}" -lt "$need_kb" ]; then
-            echo "FAILED artist $file: $((free_kb / 1024)) MB free in $ARTIST_DEST and it needs" \
+            echo "FAILED $label $file: $((free_kb / 1024)) MB free in $into and it needs" \
                  "$((need_kb / 1024)) MB. On a live boot that is RAM: boot with persistence," \
-                 "or keep the files in C:\\Nemo\\artist on the Windows disk." >&2
+                 "or keep the files in $windows on the Windows disk." >&2
             rc=1
             continue
         fi
-        echo "fetch  artist $file"
+        echo "fetch  $label $file"
         # Resumed if cut short; put where Nemo looks only once its hash is right.
         if [ "$have" != "$bytes" ] && ! curl -fL --retry 3 -C - -o "$part" "$url"; then
-            echo "FAILED artist $file: $url" >&2
+            echo "FAILED $label $file: $url" >&2
             rc=1
             continue
         fi
@@ -94,15 +113,19 @@ fetch_artist() {        # 0 if all there; prints what it did
             mv "$part" "$out"
         else
             rm -f "$part"
-            echo "FAILED artist $file: it did not match the expected hash and was deleted" >&2
+            echo "FAILED $label $file: it did not match the expected hash and was deleted" >&2
             rc=1
         fi
     done <<EOF
-$(echo "$ARTIST" | tr -d '"')
+$(echo "$list" | tr -d '"')
 EOF
     return "$rc"
 }
 
+if [ "$want" = " music" ]; then               # only the Composer's
+    fetch_music
+    exit $?
+fi
 if [ "$want" = " artist" ]; then              # only the Artist's
     fetch_artist
     exit $?

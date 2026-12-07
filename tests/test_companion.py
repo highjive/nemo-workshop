@@ -172,5 +172,44 @@ class TestWhatTheModelGotWrong(unittest.TestCase):
         self.assertNotIn("ibuprofen", said.lower())
 
 
+class TestNoModelLoaded(unittest.TestCase):
+    """D292, the owner's screenshot (2026-11-22): talked to with no model loaded,
+    Nemo showed '<urlopen error [WinError 10061] ...>' and asked him to load one."""
+
+    REFUSED = __import__("urllib.error").error.URLError(ConnectionRefusedError(
+        10061, "No connection could be made because the target machine actively refused it"))
+
+    def router(self, *answers):
+        r = mock.Mock()
+        r.ask.side_effect = list(answers)
+        return r
+
+    def test_d292_it_loads_the_talk_model_and_answers(self):
+        good = mock.Mock(); good.text = "I'm listening. What's on your mind?"
+        r = self.router(self.REFUSED, good)
+        load = mock.Mock(return_value=(True, "talk loaded"))
+        said = C.reply(r, "Hello Nemo", load=load)
+        load.assert_called_once_with()
+        self.assertEqual(said, good.text)
+        self.assertEqual(r.ask.call_count, 2)               # asked again, once
+
+    def test_d292_a_load_that_fails_is_said_plainly(self):
+        load = mock.Mock(return_value=(False, "the talk model needs about 3000 MB"))
+        said = C.reply(self.router(self.REFUSED), "Hello Nemo", load=load)
+        self.assertIn("couldn't load the talk model", said)
+        self.assertIn("3000 MB", said)
+        self.assertNotIn("urlopen", said)
+
+    def test_d292_without_a_loader_no_raw_error_and_the_command_is_given(self):
+        said = C.reply(self.router(self.REFUSED), "Hello Nemo")
+        self.assertNotIn("urlopen", said)
+        self.assertIn("nemo mode talk", said)
+
+    def test_d292_other_failures_do_not_load_a_model(self):
+        load = mock.Mock()
+        C.reply(self.router(TimeoutError("timed out")), "Hello Nemo", load=load)
+        load.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

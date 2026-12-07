@@ -220,6 +220,35 @@ link_artist() {         # link_artist <folder>: its image model and decoder, lin
     echo "$n"
 }
 
+# ------------------------------------------------------------ the Composer
+# New songs (2026-12-06): ace-lm and ace-synth, built into the image by
+# build-ace.sh, and ACE-Step 1.5's four model files (5.6 GB). Optional. The
+# models are never copied into RAM: nemo/composer.py reads them in place from
+# the boot stick (Nemo/models/music) or from what is linked here, read-only,
+# from the Windows disk (C:\Nemo\models\music). --models does not fetch them:
+# 5.6 GB would not fit in the live system's RAM (fetch-models.sh music can,
+# where there is room).
+ACE_DIR="$PREFIX/acestep"
+ACE_STICK=/run/live/medium/Nemo/models/music
+t_ace_engine() { "$ACE_DIR/bin/ace-lm" --help 2>&1 | grep -q Usage; }
+t_ace_models() {        # t_ace_models <folder>: all four there
+    local f
+    for f in Qwen3-Embedding-0.6B-Q8_0.gguf acestep-5Hz-lm-1.7B-Q8_0.gguf \
+             acestep-v15-turbo-Q8_0.gguf vae-BF16.gguf; do
+        [ -e "$1/$f" ] || return 1
+    done
+}
+windows_music() { windows_folder Nemo/models/music 'acestep-*.gguf'; }
+link_music() {          # link_music <folder>: its four files, linked into ours
+    local f
+    mkdir -p "$ACE_DIR/models" 2>/dev/null || as_root mkdir -p "$ACE_DIR/models" || return 1
+    for f in "$1"/*.gguf; do
+        [ -e "$ACE_DIR/models/$(basename "$f")" ] && continue
+        ln -s "$f" "$ACE_DIR/models/$(basename "$f")" 2>/dev/null \
+            || as_root ln -s "$f" "$ACE_DIR/models/$(basename "$f")"
+    done
+}
+
 # --------------------------------------------------------------- network
 # For a phone's hotspot over wifi, or the phone on a USB cable with
 # tethering on. Reported, not fixed: joining a network needs its password.
@@ -340,14 +369,40 @@ else
     fi
 fi
 
+if ! t_ace_engine; then
+    note "New songs (the Composer): no engine ($ACE_DIR/bin/ace-lm); this image was built without it. build-ace.sh builds it, as root, with cmake and a network."
+elif t_ace_models "$ACE_STICK"; then ok "New songs (the Composer): its models read from the stick ($ACE_STICK)"
+elif t_ace_models "$ACE_DIR/models"; then ok "New songs (the Composer)"
+else
+    found=""
+    [ "$CHECK_ONLY" -eq 0 ] && found="$(windows_music)"
+    [ -n "$found" ] && link_music "$found" >/dev/null
+    if t_ace_models "$ACE_DIR/models"; then
+        ok "New songs (the Composer): its models read from the Windows disk ($found), read-only"
+    else
+        note "New songs (the Composer): its four models (5.6 GB) are not on the stick (Nemo\\models\\music) or a Windows disk (C:\\Nemo\\models\\music)."
+    fi
+fi
+
 for tool in kicad-cli dot git pio; do
     if command -v "$tool" >/dev/null 2>&1; then ok "$tool"
     else note "$tool not found: the step that needs it will say so and skip"; fi
 done
 if "$PREFIX/cadcraft/cadcraft-cli" --version >/dev/null 2>&1; then ok "Workshop drawings (CADCraft)"
 else note "CADCraft not found: the enclosure step makes no dimensioned drawing, and says so"; fi
+if "$PREFIX/solidcraft/solidcraft-cli" --version >/dev/null 2>&1; then ok "Workshop parts check (SolidCraft)"
+else note "SolidCraft not found: the enclosure step does not check the parts against the housing, and says so"; fi
 if "$PREFIX/wordcraft/wordcraft-cli" --version >/dev/null 2>&1; then ok "Books and the pack PDF (WordCraft)"
 else note "WordCraft not found: stories stay as story.md, and the pack has no PDF"; fi
+
+# Nemo's hearing (nemo/speech.py): Parakeet, else Vosk hears.
+if [ -f "$PREFIX/speech/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8/encoder.int8.onnx" ] && "$VENV/bin/python" -c "import sherpa_onnx" 2>/dev/null; then
+    ok "Nemo's hearing (Parakeet)"
+else note "Parakeet is not here: Vosk hears instead"; fi
+# Nemo's own voice (nemo/neural_voice.py): sherpa-onnx and Kitten, else espeak-ng speaks.
+if [ -f "$PREFIX/voice/kitten-nano-en-v0_8-int8/model.int8.onnx" ] && "$VENV/bin/python" -c "import sherpa_onnx" 2>/dev/null; then
+    ok "Nemo's own voice (Kitten live$( [ -f "$PREFIX/voice/kokoro-int8-multi-lang-v1_0/model.int8.onnx" ] && echo ', Kokoro narrates'))"
+else note "Nemo's own voice is not here: espeak-ng speaks instead"; fi
 
 # Speaking to Nemo: offline, Vosk and its small English model (redesign).
 if [ -d "$PREFIX/speech/vosk-model-small-en-us-0.15" ] && command -v arecord >/dev/null 2>&1 &&

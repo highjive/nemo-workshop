@@ -13,6 +13,12 @@ AH531, qwen3-1.7b, a 227-token prompt after a restart: 78.3 s read cold,
 9.5 s with its cache restored first (the restore took 0.14 s, from a 26 MB
 file).
 
+Not for a sliding-window model (Gemma) on b11175: its restored file is
+always rejected and the whole prompt read again (gemma3-1b, 411 tokens:
+45.7 s after a restore, as cold). llama.cpp fixed it in #30580 (2026-10-15);
+the desktop's CUDA engine (b12671) has the fix, the CPU engine does not
+(machine.py says why it stays).
+
 So, before a local model call: if this server has just read this same
 system prompt, nothing is done; if a file for it exists, it is restored;
 if not, the system prompt alone is read once (one token written) and saved,
@@ -71,12 +77,16 @@ def staged_mb(folder: Path) -> float:
 _warm: dict[int, str] = {}
 
 
-def folder_for(home: Path, gguf: Path, ctx: int) -> Path:
+def folder_for(home: Path, gguf: Path, ctx: int, kv: str = "f16") -> Path:
+    """A saved reading belongs to one model file, context size and KV cache
+    type (engine.kv_cache): one kept in q8_0 is not one kept in f16. f16
+    keeps the folder name it always had, so existing files are still found."""
     try:
         size = gguf.stat().st_size
     except OSError:
         size = 0
-    return home / "slots" / f"{gguf.stem}-{size}-c{int(ctx)}"
+    kind = "" if kv == "f16" else f"-k{kv}"
+    return home / "slots" / f"{gguf.stem}-{size}-c{int(ctx)}{kind}"
 
 
 def key(system: str) -> str:

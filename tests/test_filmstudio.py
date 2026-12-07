@@ -178,6 +178,34 @@ class TestTheFilmWithStandIns(AHome):
         self.assertEqual(len(set(seeds)), 3)
         self.assertNotIn(None, seeds)
 
+    def test_d310_a_scene_with_a_place_and_people_is_laid_out_then_painted_over(self):
+        # D310 (owner 2026-12-06, "all of it"): film scenes were painted whole, so people
+        # and places jumbled as the anime's had (D305); now laid out by code first.
+        from nemo import anime as A
+        plan = F.Plan("Two Scenes", "", [
+            F.Scene("Ada walks.", "p1", place="a stone quay", figures=[["a tall woman", False]]),
+            F.Scene("Rain.", "p2")])
+        calls = []
+
+        def paint(out, prompt, cfg, **k):
+            calls.append((Path(out).name, k.get("reference"), k.get("strength")))
+            return self.picture(str(out))
+        with mock.patch.object(F, "_run"), \
+             mock.patch("nemo.voice.speak", side_effect=fake_voice), \
+             mock.patch("nemo.cutout.available", return_value=True), \
+             mock.patch.object(A, "lay_out", side_effect=lambda place, figs, out: self.picture(str(out))) as lay, \
+             mock.patch("nemo.artist.paint", side_effect=paint):
+            F.make_film(self.cfg, plan, paint=True)
+        place, figs = lay.call_args.args[:2]
+        self.assertEqual(len(figs), 1)
+        self.assertFalse(figs[0][1])
+        scene1 = [c for c in calls if c[0] == "scene01.png"]
+        self.assertEqual(len(scene1), 1)
+        self.assertTrue(str(scene1[0][1]).endswith("scene01.layout.png"))
+        self.assertEqual(scene1[0][2], A.BLEND)
+        self.assertIsNone([c for c in calls if c[0] == "scene02.png"][0][1])   # painted whole
+        self.assertEqual(len([c for c in calls if c[0] not in ("scene01.png", "scene02.png")]), 2)
+
     def test_no_painting_uses_the_cover(self):
         story = self.story(chapters=1, paras=1)
         cover = self.picture("cover.png")
@@ -201,7 +229,7 @@ class TestTheDepartment(AHome):
     def test_the_team_and_its_tools(self):
         self.assertEqual([e.title for e in staff.team("film")],
                          ["Director", "Storyboard Artist", "Narrator", "Editor", "Writer",
-                      "Animator", "Finishing Editor"])
+                      "Animator", "Finishing Editor", "Anime Director"])
         self.assertTrue(all(e.working for e in staff.team("film")))
 
     def test_backups_leave_the_working_files_out(self):

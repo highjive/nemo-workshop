@@ -48,6 +48,7 @@ modes: &id001
   design:
     model: qwen3-4b
     ctx: 4096
+    kv_cache: q8_0    # about half the KV memory; eval SHIP (nemo/modes.py KV_TYPES)
     ram_mb: 3200
     tools_mb: 300
   build:

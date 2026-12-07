@@ -231,8 +231,32 @@ def _printshop(t, ctx):
     return None
 
 
+def _anime(t):
+    """The Anime Studio's words (2026-11-24; nemo/anime.py). None: not about anime."""
+    if not _has(t, "anime"):
+        return None
+    if _has(t, "check"):
+        return Reply(RUN, "The Anime Director checks the plan.",
+                     ["anime", "check", _after(t, "anime", "check")])
+    story = _after(t, "anime of", "anime from")
+    if story:
+        return Reply(RUN, "The Anime Director drafts a plan from it: read it, then check it.",
+                     ["anime", "story", story])
+    if _has(t, "new"):
+        # The title as typed: "The Clockmaker" keeps its "The" (it is the plan's name).
+        m = re.search(r"\bnew anime\s+(?:called\s+|named\s+)?(.+)$", t, re.I)
+        title = m.group(1).strip(" .\"'“”") if m else _after(t, "anime", "new")
+        return Reply(RUN, "The Anime Director writes a plan to change.", ["anime", "new", title])
+    if _has(t, "make", "render") and _after(t, "anime"):
+        return Reply(RUN, "The Anime Director makes it.", ["anime", "make", _after(t, "anime")])
+    return Reply(RUN, "", ["anime", "list"])
+
+
 def _film(t, ctx):
-    if _has(t, "animate", "animation", "anime", "cartoon", "opentoonz", "render scene"):
+    said = _anime(t)
+    if said is not None:
+        return said
+    if _has(t, "animate", "animation", "cartoon", "opentoonz", "render scene"):
         m = re.search(r"\b(?:render|scene)\s+(?:(?:the|my|scene)\s+)*(.+)$", t, re.I)
         scene = m.group(1).strip(" .\"'") if m else ""
         return Reply(RUN, "The Animator " + ("renders it." if scene else "opens OpenToonz."),
@@ -263,6 +287,12 @@ def _audio(t, ctx):
         return Reply(RUN, "The Narrator reads it.", ["audio", "narrate", name])
     if _has(t, "record"):
         return Reply(WINDOW, "The Recorder is ready: press Record.", button="Record")
+    if _has(t, "sound effect", "effects"):
+        from . import soundfx
+        named = next((n for n in soundfx.EFFECTS if _has(t, n)), None)
+        if named:
+            return Reply(RUN, "The Sound Engineer makes it.", ["audio", "effect", named])
+        return Reply(RUN, "", ["audio", "effects"])
     return None
 
 
@@ -284,6 +314,23 @@ def _theatre(t, ctx):
     return None
 
 
+_SONG_ASK = re.compile(
+    r"^\s*(?:please\s+)?(?:can you\s+|could you\s+)?(?:compose|write|make|create)\b\s*"
+    r"(?:me\s+|us\s+)?(?:a\s+|an\s+|some\s+)?(?:new\s+)?(?:instrumental\s+)?"
+    r"(?:(?:song|tune|piece|track)(?:\s+of\s+music)?|music)?\s*"
+    r"(?:about|of|like|that is|which is|:)?\s*", re.I)
+_SONG_WANTED = re.compile(r"\b(?:write|make|create)\b.*\b(?:song|tune|music|piece|track)\b", re.I)
+_NO_WORDS = re.compile(r",?\s*\b(?:with\s+)?(?:no words|no singing|without words|"
+                       r"without singing)\b", re.I)
+
+
+def _song_brief(t: str) -> str:
+    """What the song is to be like: the ask with its 'compose a song about' taken off."""
+    rest = _SONG_ASK.sub("", t, count=1)
+    rest = _NO_WORDS.sub("", rest)
+    return rest.strip(" .?!\"'“”")
+
+
 def _music(t, ctx):
     if _has(t, "master", "mastering", "mastered"):
         m = re.search(r"\bmaster(?:ing|ed)?\s+(?:(?:the|my)\s+)?(.+?)\s+(?:to sound like|like|"
@@ -299,6 +346,15 @@ def _music(t, ctx):
         if what:
             return Reply(RUN, "The Mix Engineer mixes the stems with SoundCraft.",
                          ["music", "mix", what, what])
+    if _has(t, "compose", "composer") or (_SONG_WANTED.search(t) and not _has(t, "playlist")):
+        what = _song_brief(t)
+        if not what:
+            return Reply(SAY, "Say what the song is like, e.g. its style, instruments and mood; "
+                              "add 'instrumental' for no singing.")
+        argv = ["music", "compose", what]
+        if _has(t, "instrumental", "no words", "no singing", "without words"):
+            argv.append("--instrumental")
+        return Reply(RUN, "The Composer makes it here; minutes, not seconds.", argv)
     if _cast(t):
         return Reply(WINDOW, "Choose the tracks and a device, then press Cast: Nemo never "
                              "casts unasked.", button="Cast")
@@ -400,10 +456,12 @@ CAN_DO = {
     "art_studio": "'a tag saying SHED'; 'a box 80 mm wide'; 'a relief of <picture>'; 'kinds'; 'list'",
     "printshop": "'slice <model>'; 'list'",
     "film": "'make a film of <story>'; 'plan <story>'; 'edit <film> by hand'; 'animate'; "
-            "'render scene <scene>'; 'list'",
+            "'render scene <scene>'; 'make an anime of <story>'; 'new anime <title>'; "
+            "'check anime <title>'; 'make the anime <title>'; 'list'",
     "audio": "'narrate <story>'; 'record'; 'list'",
     "theatre": "'play <video>'; 'check <video>'; 'cast'; 'list'",
-    "music": "'play <track>'; 'mix <stems folder>'; 'master <track> like <reference>'; "
+    "music": "'compose a song about <what>'; 'play <track>'; 'mix <stems folder>'; "
+             "'master <track> like <reference>'; "
              "'cast'; 'list'",
     "gaming": "'play <game>'; 'list'; 'emulators'",
     "home": "'look around'; 'list'",
@@ -415,11 +473,41 @@ CAN_DO = {
 }
 
 
+# D291 (2026-11-22, a self-hosted video call and multi-streaming app proposal, Nemo first): no
+# department builds software of that kind. Home sent it to the Theatre ("video"), the Theatre
+# did not understand it, the Film Studio and Communications sent it back to the Theatre, and
+# the Game Studio would have tried to build it as a game. Said once, plainly, wherever asked.
+_SOFTWARE = re.compile(r"\b(?:self[- ]hosted|multi-?stream\w*|webinar|video[- ]call\w*|"
+                       r"video[- ]conferenc\w*|streamyard|web[- ]?app|website|saas|mobile app|"
+                       r"desktop app|phone app|software|apps?|application)\b", re.I)
+_SOFTWARE_SURE = re.compile(r"\b(?:apps?|application|software|self[- ]hosted|proposal|platform)\b",
+                            re.I)
+_HARDWARE = re.compile(r"\b(?:esp32|arduino|pico|board|sensor|sensors|battery|led|leds|motor|"
+                       r"servo|speaker|relay|rfid|enclosure|3d print\w*|solder\w*|circuit)\b", re.I)
+SOFTWARE_SAY = ("That asks for a software app, and no department here builds one: Nemo makes "
+                "hardware projects and their firmware, games in Godot, and films, music, books "
+                "and pictures from your own files, and it will not guess at an app. What can "
+                "help: the Film Studio's Finishing Editor and the Music Room's Mix Engineer edit "
+                "what such an app records; the Computer Lab's Rebuilder (Craft Anything) can "
+                "study an existing app you may examine and have your own coding agent build your "
+                "version.")
+
+
+def software_app(t: str) -> bool:
+    """Does `t` ask for a software app to be built (not a hardware project with an app beside
+    it, and not a short command such as "play the webinar recording")?"""
+    if not _SOFTWARE.search(t) or _HARDWARE.search(t):
+        return False
+    return len(t.split()) >= 12 or bool(_SOFTWARE_SURE.search(t))
+
+
 def answer(key: str, text: str, ctx: dict | None = None) -> Reply:
     """What the department `key` does with the owner's `text`."""
     t = _words(text)
     if not t:
         return Reply(SAY, "Type what you would like done here: " + CAN_DO.get(key, "") + ".")
+    if software_app(t):
+        return Reply(SAY, SOFTWARE_SAY)
     handler = HANDLERS.get(key)
     got = handler(t, ctx) if handler else None
     if got is not None:

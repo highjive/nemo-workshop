@@ -30,9 +30,13 @@
       .\NemoDoc.ps1 -SkipPrint   do not download OrcaSlicer for the Print Shop (171 MB)
       .\NemoDoc.ps1 -SkipFilm    do not download ffmpeg for the Film Studio (35 MB)
       .\NemoDoc.ps1 -SkipDrawings  do not download CADCraft for the Workshop's drawings (74 MB)
+      .\NemoDoc.ps1 -SkipFitCheck  do not download SolidCraft for the Fitter's parts check (94 MB)
+      .\NemoDoc.ps1 -SkipVoice  do not download Nemo's own voices and hearing (sherpa-onnx, Kitten, Kokoro, Parakeet; 291 MB)
+      .\NemoDoc.ps1 -SkipCutout do not download the Anime Studio's cut-out (onnxruntime, isnet-anime, 190 MB)
       .\NemoDoc.ps1 -SkipBooks   do not download WordCraft for books and the pack PDF (118 MB)
       .\NemoDoc.ps1 -SkipCrafts  do not download SoundCraft, Matchering, OpenToonz, FilmCraft
                                 or Craft Anything (mixing, animation, hand editing, rebuilding)
+      .\NemoDoc.ps1 -SkipMusic   do not download the Composer's music models (5,650 MB)
       .\NemoDoc.ps1 -SkipArtist  do not download the Artist's image model (2 GB);
                                 story covers then say what is missing
 #>
@@ -51,8 +55,12 @@ param(
     [switch]$SkipGpu,
     [switch]$SkipPcb,
     [switch]$SkipDrawings,
+    [switch]$SkipFitCheck,
+    [switch]$SkipVoice,
+    [switch]$SkipCutout,
     [switch]$SkipBooks,
     [switch]$SkipCrafts,
+    [switch]$SkipMusic,
     [switch]$Force
 )
 
@@ -700,9 +708,13 @@ Step "llama.cpp ($LlamaBuild, runtime CPU dispatch)" {
 # another -Prefix set paths.llama_server_gpu in config.yaml. Never on a
 # machine without such a card: the laptop is not asked.
 $EngineCudaDir = Join-Path $Prefix "engine-cuda"
+# Its own build since 2026-11-24 (machine.py CUDA_BUILD): faster on the GPU,
+# while the CPU engine above stays on $LlamaBuild.
+$LlamaCudaBuild = "b12671"
+$CudaVersion = "13.5"
 $CudaFiles = @(
-    @{ file = "llama-b11175-bin-win-cuda-13.4-x64.zip"; sha256 = "d4eb4db7bd9227f5b9be1e6abd9fb0416b0e87280a14c7fbea352779ac585684"; bytes = 150242012 },
-    @{ file = "cudart-llama-bin-win-cuda-13.4-x64.zip"; sha256 = "738f8c251ac22b70c3ae6f83a10cf222725df0395246a2cf58f32bdb85fbe668"; bytes = 423535356 }
+    @{ file = "llama-b12671-bin-win-cuda-13.5-x64.zip"; sha256 = "ef422e8e6e0c0f59158921ec818e45a17238ca6d6afa6c3c60a801f0a7409f1a"; bytes = 225811428 },
+    @{ file = "cudart-llama-bin-win-cuda-13.5-x64.zip"; sha256 = "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba"; bytes = 426314199 }
 )
 $NvidiaMiB = 0
 $Smi = Join-Path $env:SystemRoot "System32\nvidia-smi.exe"
@@ -711,20 +723,27 @@ if (Test-Path $Smi) {
                   ForEach-Object { [int]([double]$_) } | Measure-Object -Maximum).Maximum
 }
 if ($NvidiaMiB -ge 7000 -and -not $SkipGpu) {
-    Step "llama.cpp on the GPU (CUDA 13.4, $LlamaBuild)" {
+    Step "llama.cpp on the GPU (CUDA $CudaVersion, $LlamaCudaBuild)" {
         $exe = Join-Path $EngineCudaDir "llama-server.exe"
         if (-not (Test-Path $exe)) { return $false }
         foreach ($dll in @("ggml-cuda.dll", "cudart64_13.dll", "cublas64_13.dll")) {
             if (-not (Test-Path (Join-Path $EngineCudaDir $dll))) { return $false }
         }
+        # An older build that still runs is not this one (build.txt says which).
+        $built = Join-Path $EngineCudaDir "build.txt"
+        if (-not (Test-Path $built) -or
+            (Get-Content $built -Raw).Trim() -ne "$LlamaCudaBuild-cuda-$CudaVersion") { return $false }
         $null = & $exe --version 2>&1
         return ($LASTEXITCODE -eq 0)
     } {
-        New-Item -ItemType Directory -Force -Path $EngineCudaDir | Out-Null
+        # Both zips are fetched and hash-checked, then unpacked into a new
+        # folder, before the engine in use is touched: a failed download
+        # leaves the old engine working. The old one is kept as engine-cuda.old.
+        $zips = @()
         foreach ($c in $CudaFiles) {
             $zip = Join-Path $env:TEMP $c.file
             Remove-Item $zip -Force -ErrorAction SilentlyContinue
-            if (-not (Get-File "https://github.com/ggml-org/llama.cpp/releases/download/$LlamaBuild/$($c.file)" $zip $c.file)) { return }
+            if (-not (Get-File "https://github.com/ggml-org/llama.cpp/releases/download/$LlamaCudaBuild/$($c.file)" $zip $c.file)) { return }
             $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLower()
             if ($actual -ne $c.sha256) {
                 Log "$($c.file) hash mismatch: expected $($c.sha256) got $actual"
@@ -732,10 +751,26 @@ if ($NvidiaMiB -ge 7000 -and -not $SkipGpu) {
                 Say "        $($c.file) did not match the expected hash; refusing to install it" "Red"
                 return
             }
-            Expand-Zip $zip $EngineCudaDir | Out-Null
-            Remove-Item $zip -Force -ErrorAction SilentlyContinue
+            $zips += $zip
         }
-        Set-Content (Join-Path $EngineCudaDir "build.txt") "$LlamaBuild-cuda-13.4" -Encoding ASCII
+        $fresh = "$EngineCudaDir.new"
+        Remove-Item $fresh -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $fresh | Out-Null
+        foreach ($zip in $zips) {
+            $ok = Expand-Zip $zip $fresh
+            Remove-Item $zip -Force -ErrorAction SilentlyContinue
+            if (-not $ok) {
+                Say "        $(Split-Path $zip -Leaf) would not unpack; the engine in use is unchanged" "Red"
+                Remove-Item $fresh -Recurse -Force -ErrorAction SilentlyContinue
+                return
+            }
+        }
+        Set-Content (Join-Path $fresh "build.txt") "$LlamaCudaBuild-cuda-$CudaVersion" -Encoding ASCII
+        if (Test-Path $EngineCudaDir) {
+            Remove-Item "$EngineCudaDir.old" -Recurse -Force -ErrorAction SilentlyContinue
+            Rename-Item $EngineCudaDir (Split-Path "$EngineCudaDir.old" -Leaf)
+        }
+        Rename-Item $fresh (Split-Path $EngineCudaDir -Leaf)
     } $false | Out-Null
 } elseif ($NvidiaMiB -gt 0) {
     Note "INFO" "GPU" ("an NVIDIA card with {0} MiB: under the 7000 the design model needs, so the models stay on the CPU." -f $NvidiaMiB)
@@ -795,6 +830,58 @@ if ($haveModels -gt 0) {
     Note "FAIL" "Models" ("None found in {0}. Nemo cannot run without at least one GGUF." -f $ModelDir)
 }
 
+# --- the Composer: new songs (owner 2026-12-06) ---------------------
+# ACE-Step 1.5's four model files (MIT; about 5,650 MB) in $Prefix\models\music, where
+# nemo/composer.py looks. Optional, like the Artist: a song says what is missing.
+# -SkipMusic (or -SkipModels) leaves them. Hash-checked before they are put
+# where Nemo looks; the list is nemo/composer.py's SOURCES (a test holds this
+# copy and fetch-models.sh's to it). The engine (acestep.cpp) has no hashed
+# Windows build, so it is not downloaded: install\acestep\build-ace.cmd builds
+# it from the pinned commit where the Visual C++ Build Tools are.
+$MusicDir = Join-Path $Prefix "models\music"
+$MusicFiles = @(
+    @{ file = "Qwen3-Embedding-0.6B-Q8_0.gguf"; url = "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/main/Qwen3-Embedding-0.6B-Q8_0.gguf"; sha256 = "972f23255e46adfe744a0eb9a0039f3c63988f65753b0968d776e8b27168c321"; bytes = 784144960 },
+    @{ file = "acestep-5Hz-lm-1.7B-Q8_0.gguf"; url = "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/main/acestep-5Hz-lm-1.7B-Q8_0.gguf"; sha256 = "726f99a82f050b32ebc5c5e36acaa9d7acd06bfe5e579a62b00e0d0d6d0b7ec6"; bytes = 1975837568 },
+    @{ file = "acestep-v15-turbo-Q8_0.gguf"; url = "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/main/acestep-v15-turbo-Q8_0.gguf"; sha256 = "288f708a61cfc241013a98a62f98ba331f83fe34d0d3559acdd9b0f6a2f7cd6b"; bytes = 2549528000 },
+    @{ file = "vae-BF16.gguf"; url = "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/main/vae-BF16.gguf"; sha256 = "0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8"; bytes = 337420928 }
+)
+$musicMissing = @()
+foreach ($m in $MusicFiles) {
+    $dest = Join-Path $MusicDir $m.file
+    if ((Test-Path $dest) -and ((Get-Item $dest).Length -eq $m.bytes)) { continue }
+    if ($SkipMusic -or $SkipModels -or $CheckOnly) { $musicMissing += $m.file; continue }
+    New-Item -ItemType Directory -Force -Path $MusicDir | Out-Null
+    $diskMB = [math]::Round((Get-Item $MusicDir).PSDrive.Free / 1MB)
+    if ($diskMB -lt ([math]::Ceiling($m.bytes / 1MB) + 500)) {
+        $musicMissing += ("{0} (only {1} MB free on the disk)" -f $m.file, $diskMB)
+        continue
+    }
+    $staged = $dest + ".unchecked"
+    Remove-Item $staged -Force -ErrorAction SilentlyContinue
+    if (-not (Get-File $m.url $staged $m.file)) { $musicMissing += ("{0} (download failed)" -f $m.file); continue }
+    $actual = (Get-FileHash -Path $staged -Algorithm SHA256).Hash.ToLower()
+    if ($actual -ne $m.sha256) {
+        Log "$($m.file) hash mismatch: expected $($m.sha256) got $actual"
+        Remove-Item $staged -Force -ErrorAction SilentlyContinue
+        $musicMissing += ("{0} (did not match the expected hash, so it was deleted)" -f $m.file)
+        continue
+    }
+    Move-Item $staged $dest -Force
+    Note "FIX" "Composer: $($m.file)" "hash checked"
+}
+$AceLm = Join-Path $Prefix "tools\acestep\bin\ace-lm.exe"
+if ($musicMissing.Count -gt 0) {
+    if ($SkipMusic -or $SkipModels -or $CheckOnly) {
+        Note "INFO" "Composer (new songs)" ("not installed: {0}. Run NemoDoc without -SkipMusic to fetch them (about 5,650 MB)." -f ($musicMissing -join ", "))
+    } else {
+        Note "WARN" "Composer (new songs)" ("missing: {0}. Run NemoDoc again to retry." -f ($musicMissing -join ", "))
+    }
+} elseif (-not (Test-Path $AceLm)) {
+    Note "INFO" "Composer (new songs)" ("the models are here; its engine is not ($AceLm). Build it with install\acestep\build-ace.cmd $Prefix (needs git, cmake and the Visual C++ Build Tools).")
+} else {
+    Note "OK" "Composer (new songs)" ("acestep.cpp and ACE-Step 1.5 in {0}" -f $MusicDir)
+}
+
 # --- the Artist: story covers --------------------------------------
 # stable-diffusion.cpp's CPU build, SD-Turbo and the tiny TAESD decoder, in
 # $Prefix\artist, where nemo/artist.py looks (beside the engine's prefix).
@@ -804,9 +891,9 @@ if ($haveModels -gt 0) {
 # list is nemo/artist.py's (ENGINE_ZIP, SOURCES); a test holds this copy
 # and fetch-models.sh's to it.
 $ArtistDir   = Join-Path $Prefix "artist"
-$ArtistBuild = "master-929-3f8527a"
+$ArtistBuild = "master-1202-825c96f"
 $ArtistFiles = @(
-    @{ file = "sd-master-3f8527a-bin-win-cpu-x64.zip"; url = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-929-3f8527a/sd-master-3f8527a-bin-win-cpu-x64.zip"; sha256 = "5e7caca2080321b25a12c1fa4175cb7d953f2b182309f8f73bfc9c725231d26c"; bytes = 17486440 },
+    @{ file = "sd-master-825c96f-bin-win-cpu-x64.zip"; url = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1202-825c96f/sd-master-825c96f-bin-win-cpu-x64.zip"; sha256 = "999c719c181b11be4297de52a4ebd53b4d551ee60e3c0e50e860c4f5cd37abbd"; bytes = 20481330 },
     @{ file = "sd_turbo-f16-q8_0.gguf"; url = "https://huggingface.co/Green-Sky/SD-Turbo-GGUF/resolve/main/sd_turbo-f16-q8_0.gguf"; sha256 = "d50be7655f0a554cf8041c145d88b210bd5f3c545423119dee62ae08cae51580"; bytes = 2023745376 },
     @{ file = "taesd.safetensors"; url = "https://huggingface.co/madebyollin/taesd/resolve/main/diffusion_pytorch_model.safetensors"; sha256 = "db169d69145ec4ff064e49d99c95fa05d3eb04ee453de35824a6d0f325513549"; bytes = 9793292 }
 )
@@ -886,7 +973,7 @@ if ($artistMissing.Count -eq 0) {
 # are GitHub's; a test holds this list to nemo/artist.py's SD_CUDA.
 $SdCudaDir = Join-Path $ArtistDir "sd-cuda"
 $SdCudaFiles = @(
-    @{ file = "sd-master-3f8527a-bin-win-cuda12-x64.zip"; sha256 = "217d6dead9abd3f827fc338268555cc179234e7e6330ef21ecb1c985e19d2dc7"; bytes = 337915440 },
+    @{ file = "sd-master-825c96f-bin-win-cuda12-x64.zip"; sha256 = "082c34c77d091c05c8d4009dda274efb934690a25be624e7d5e8fcf034d65bd1"; bytes = 429643071 },
     @{ file = "cudart-sd-bin-win-cu12-x64.zip"; sha256 = "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d"; bytes = 563452046 }
 )
 if ($NvidiaMiB -ge 7000 -and -not $SkipGpu -and -not $SkipArtist -and -not $SkipModels) {
@@ -955,6 +1042,110 @@ if ($NvidiaMiB -ge 7000 -and -not $SkipGpu -and -not $SkipModels) {
                 Move-Item $staged $WhisperModel -Force
             }
         }
+    } $false | Out-Null
+}
+
+# Nemo's own voice (owner, 2026-12-05: "find a better voice that runs in nemo
+# alone"; nemo/neural_voice.py): sherpa-onnx 1.13.8 into the venv, pinned by hash
+# (app\nemo\data\voice-requirements.txt; NOT 2.x, which dropped espeak-ng), and two
+# voices into models\voice: Kitten speaks live, Kokoro's George narrates. Hashes are
+# PyPI's and GitHub's; a test holds them to neural_voice.WHEELS and MODELS. Optional,
+# -SkipVoice leaves it, and Windows' own voice speaks as before.
+$VoiceDir = Join-Path $ModelDir "voice"
+$VoiceFiles = @(
+    @{ file = "kitten-nano-en-v0_8-int8.tar.bz2"; sha256 = "6fa5be852612ce761094ba74ee6123b4fc4acfefa79bf64dc63acae4a83af2fd"; bytes = 31220690; dir = "kitten-nano-en-v0_8-int8"; url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kitten-nano-en-v0_8-int8.tar.bz2" },
+    @{ file = "kokoro-int8-multi-lang-v1_0.tar.bz2"; sha256 = "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653"; bytes = 132353410; dir = "kokoro-int8-multi-lang-v1_0"; url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2" }
+)
+$VoiceReq = Join-Path $AppDir "nemo\data\voice-requirements.txt"
+if (-not $SkipVoice) {
+    Step "Nemo's own voice (sherpa-onnx 1.13.8, Kitten and Kokoro)" {
+        if (-not (Test-Path $VenvPy)) { return $false }
+        $probe = & $VenvPy -I -c "import importlib.metadata as m; print(m.version('sherpa-onnx'))" 2>$null
+        if ($probe -ne "1.13.8") { return $false }
+        foreach ($v in $VoiceFiles) {
+            if (-not (Test-Path (Join-Path $VoiceDir "$($v.dir)\model.int8.onnx"))) { return $false }
+        }
+        return $true
+    } {
+        Say "        pip: sherpa-onnx 1.13.8 (by hash)" "DarkGray"
+        & $VenvPy -m pip install --quiet --require-hashes -r $VoiceReq 2>&1 | Out-Null
+        New-Item -ItemType Directory -Force -Path $VoiceDir | Out-Null
+        foreach ($v in $VoiceFiles) {
+            if (Test-Path (Join-Path $VoiceDir "$($v.dir)\model.int8.onnx")) { continue }
+            $staged = Join-Path $env:TEMP $v.file
+            Remove-Item $staged -Force -ErrorAction SilentlyContinue
+            if (-not (Get-File $v.url $staged $v.file)) { return }
+            $actual = (Get-FileHash -Path $staged -Algorithm SHA256).Hash.ToLower()
+            if ($actual -ne $v.sha256) {
+                Log "$($v.file) hash mismatch: expected $($v.sha256) got $actual"
+                Remove-Item $staged -Force -ErrorAction SilentlyContinue
+                Say "        $($v.file) did not match the expected hash; refusing to install it" "Red"
+                return
+            }
+            # .tar.bz2: unpacked by Python's own tarfile (data filter: nothing outside the folder).
+            & $VenvPy -I -c "import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2], filter='data')" $staged $VoiceDir
+            Remove-Item $staged -Force -ErrorAction SilentlyContinue
+        }
+    } $false | Out-Null
+}
+
+# Nemo's hearing (2026-12-07, from OpenWhisper): Parakeet TDT 110M (NVIDIA, CC-BY-4.0)
+# as sherpa-onnx's int8 transducer into models\speech, run by the sherpa-onnx above
+# (so -SkipVoice leaves it too). It hears where the desktop's Whisper does not run, in
+# place of Vosk. GitHub's sha256; a test holds it to nemo/speech.py's PARAKEET_SOURCE.
+$HearDir = Join-Path $ModelDir "speech"
+$HearFile = @{ file = "sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2"; sha256 = "f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b"; bytes = 108035095; dir = "sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8"; url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2" }
+if (-not $SkipVoice) {
+    Step "Nemo's hearing (Parakeet TDT 110M)" {
+        return (Test-Path (Join-Path $HearDir "$($HearFile.dir)\encoder.int8.onnx"))
+    } {
+        New-Item -ItemType Directory -Force -Path $HearDir | Out-Null
+        $staged = Join-Path $env:TEMP $HearFile.file
+        Remove-Item $staged -Force -ErrorAction SilentlyContinue
+        if (-not (Get-File $HearFile.url $staged $HearFile.file)) { return }
+        $actual = (Get-FileHash -Path $staged -Algorithm SHA256).Hash.ToLower()
+        if ($actual -ne $HearFile.sha256) {
+            Log "$($HearFile.file) hash mismatch: expected $($HearFile.sha256) got $actual"
+            Remove-Item $staged -Force -ErrorAction SilentlyContinue
+            Say "        $($HearFile.file) did not match the expected hash; refusing to install it" "Red"
+            return
+        }
+        & $VenvPy -I -c "import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2], filter='data')" $staged $HearDir
+        Remove-Item $staged -Force -ErrorAction SilentlyContinue
+    } $false | Out-Null
+}
+
+# The Anime Studio's scissors (D305, owner 2026-12-06: the anime's pictures were
+# "jumbled"; nemo/cutout.py): onnxruntime 1.32.0 into the venv by hash
+# (app\nemo\data\cutout-requirements.txt) and isnet-anime (SkyTNT, Apache-2.0; the
+# file rembg publishes) into models\cutout. Its sha256 is of the file as fetched,
+# whose md5 matched rembg's own pin; a test holds it to cutout.SOURCE. Optional:
+# -SkipCutout leaves it, and the Studio paints each shot whole, as before.
+$CutoutDir = Join-Path $ModelDir "cutout"
+$CutoutFile = @{ file = "isnet-anime.onnx"; sha256 = "f15622d853e8260172812b657053460e20806f04b9e05147d49af7bed31a6e99"; bytes = 176069933; url = "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-anime.onnx" }
+$CutoutReq = Join-Path $AppDir "nemo\data\cutout-requirements.txt"
+if (-not $SkipCutout) {
+    Step "The Anime Studio's cut-out (onnxruntime 1.32.0, isnet-anime)" {
+        if (-not (Test-Path $VenvPy)) { return $false }
+        $probe = & $VenvPy -I -c "import importlib.metadata as m; print(m.version('onnxruntime'))" 2>$null
+        return (($probe -eq "1.32.0") -and (Test-Path (Join-Path $CutoutDir $CutoutFile.file)))
+    } {
+        Say "        pip: onnxruntime 1.32.0 (by hash)" "DarkGray"
+        & $VenvPy -m pip install --quiet --no-deps --require-hashes -r $CutoutReq 2>&1 | Out-Null
+        New-Item -ItemType Directory -Force -Path $CutoutDir | Out-Null
+        $dest = Join-Path $CutoutDir $CutoutFile.file
+        if (Test-Path $dest) { return }
+        $staged = Join-Path $env:TEMP $CutoutFile.file
+        Remove-Item $staged -Force -ErrorAction SilentlyContinue
+        if (-not (Get-File $CutoutFile.url $staged $CutoutFile.file)) { return }
+        $actual = (Get-FileHash -Path $staged -Algorithm SHA256).Hash.ToLower()
+        if ($actual -ne $CutoutFile.sha256) {
+            Log "$($CutoutFile.file) hash mismatch: expected $($CutoutFile.sha256) got $actual"
+            Remove-Item $staged -Force -ErrorAction SilentlyContinue
+            Say "        $($CutoutFile.file) did not match the expected hash; refusing to install it" "Red"
+            return
+        }
+        Move-Item $staged $dest
     } $false | Out-Null
 }
 
@@ -1027,6 +1218,39 @@ if (-not $SkipDrawings) {
     } $false | Out-Null
 }
 
+# The Workshop's Fitter (owner, 2026-11-29: "add the interference check"):
+# SolidCraft 0.51.2's command-line build checks every part against the housing
+# CadQuery wrote (nemo/fitcheck.py). Zip into $Prefix\tools\solidcraft; optional,
+# -SkipFitCheck leaves it. GitHub's hash, repeated in the release's SHA256SUMS.txt;
+# a test holds it to nemo/fitcheck.py's SOURCES.
+$SolidcraftZip = @{ file = "solidcraft-cli-0.51.2-windows-x64.zip"; sha256 = "2659d280d1903ec72fc5e9279e5e95b6d77b74e83cedca615eeb789ce54770d1"; bytes = 94174087; url = "https://github.com/tangency-labs/solidcraft/releases/download/v0.51.2/solidcraft-cli-0.51.2-windows-x64.zip" }
+$SolidcraftCli = Join-Path $ToolsDir "solidcraft\solidcraft-cli.exe"
+if (-not $SkipFitCheck) {
+    Step "Workshop parts check (SolidCraft 0.51.2)" {
+        if (-not (Test-Path $SolidcraftCli)) { return $false }
+        return ((& $SolidcraftCli --version 2>$null) -match "0\.51\.2")
+    } {
+        $f = $SolidcraftZip
+        $staged = Join-Path $env:TEMP $f.file
+        Remove-Item $staged -Force -ErrorAction SilentlyContinue
+        if (-not (Get-File $f.url $staged $f.file)) { return }
+        $actual = (Get-FileHash -Path $staged -Algorithm SHA256).Hash.ToLower()
+        if ($actual -ne $f.sha256) {
+            Log "$($f.file) hash mismatch: expected $($f.sha256) got $actual"
+            Remove-Item $staged -Force -ErrorAction SilentlyContinue
+            Say "        $($f.file) did not match the expected hash; refusing to install it" "Red"
+            return
+        }
+        # The zip holds one folder, solidcraft-cli-0.51.2-windows-x64, with the program in it.
+        $unpacked = Join-Path $ToolsDir "solidcraft-cli-0.51.2-windows-x64"
+        Remove-Item $unpacked -Recurse -Force -ErrorAction SilentlyContinue
+        Expand-Zip $staged $ToolsDir | Out-Null
+        Remove-Item $staged -Force -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $ToolsDir "solidcraft") -Recurse -Force -ErrorAction SilentlyContinue
+        Rename-Item $unpacked "solidcraft"
+    } $false | Out-Null
+}
+
 # Books and the pack PDF (owner, 2026-11-11, stage 4 of the ArtCraft plan):
 # WordCraft 0.17.0 binds a story as book.docx and book.pdf and turns a
 # project's BUILD.md into pack.pdf (nemo/books.py). Portable zip into
@@ -1066,8 +1290,8 @@ if (-not $SkipBooks) {
 # where the NVIDIA test above found a desktop (the owner's choice: the desktop only).
 # Matchering 2.0.6 (the Mastering Engineer) from PyPI with its dependencies.
 $CraftZips = @(
-    @{ key = "soundcraft"; version = "0.20.1"; file = "soundcraft-0.20.1-windows-x64-portable.zip"; sha256 = "9769223e26f727866b249fc5176caa8b3791a98c7d89e901b78f5f48aff03b82"; bytes = 19876437; url = "https://github.com/storytold/soundcraft/releases/download/v0.20.1/soundcraft-0.20.1-windows-x64-portable.zip"; desktop = $false },
-    @{ key = "filmcraft"; version = "0.20.1"; file = "filmcraft-0.20.1-windows-x64-portable.zip"; sha256 = "bfb00e2089df5f13e6f76aab117a4572a8d005d009c5818989688b140a502710"; bytes = 113447048; url = "https://github.com/storytold/filmcraft/releases/download/v0.20.1/filmcraft-0.20.1-windows-x64-portable.zip"; desktop = $true },
+    @{ key = "soundcraft"; version = "0.21.0"; file = "soundcraft-0.21.0-windows-x64-portable.zip"; sha256 = "52d35b6977e48404110b3a70f5b817191543d51906da609e12940d0abd89ae90"; bytes = 27507634; url = "https://github.com/storytold/soundcraft/releases/download/v0.21.0/soundcraft-0.21.0-windows-x64-portable.zip"; desktop = $false },
+    @{ key = "filmcraft"; version = "0.21.0"; file = "filmcraft-0.21.0-windows-x64-portable.zip"; sha256 = "59aa7c7f8e4ad2bb14ce58622b4d22d7ed0142172c5597a6a3f81f6eb20862da"; bytes = 122916385; url = "https://github.com/storytold/filmcraft/releases/download/v0.21.0/filmcraft-0.21.0-windows-x64-portable.zip"; desktop = $true },
     @{ key = "craft-anything"; version = "0.6.1"; file = "craft-anything-0.6.1-windows-x64-portable.zip"; sha256 = "bd370fbaa2b44dbc13581db5ffd2bf66924ed40e433c7902212aa17ca781de54"; bytes = 69934191; url = "https://github.com/storytold/craft-anything/releases/download/v0.6.1/craft-anything-0.6.1-windows-x64-portable.zip"; desktop = $true }
 )
 $OpenToonzSetup = @{ file = "OpenToonzSetup.exe"; sha256 = "bd678a03d2725522346bf5a055a7bc44ded6537957efb0026bfd875d3ac061d0"; bytes = 59788942; url = "https://github.com/opentoonz/opentoonz/releases/download/v1.8.0/OpenToonzSetup.exe" }
@@ -1202,14 +1426,14 @@ if (Test-Games) {
 }
 
 # --- Film Studio: ffmpeg --------------------------------------------
-# GyanD's ffmpeg 9.0.2 essentials build (a fixed release, not a nightly) into
+# GyanD's ffmpeg 9.1 essentials build (a fixed release, not a nightly) into
 # $Prefix\tools, where nemo/filmstudio.py looks. 35 MB (about 315 MB
 # unpacked), so -SkipFilm (or -SkipModels) leaves it. The hash is GitHub's
 # own for the file; a test holds it to nemo/filmstudio.py's SOURCE.
 $FfmpegDir  = Join-Path $Prefix "tools"
-$FfmpegFile = @{ file = "ffmpeg-9.0.2-essentials_build.7z"; sha256 = "4705843ccaaf54257c16ad90f3e952ece33c17df964ecf7bfdbb0f49c7171077"; bytes = 35430500 }
-$FfmpegUrl  = "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/$($FfmpegFile.file)"
-$FfmpegExe  = Join-Path $FfmpegDir "ffmpeg-9.0.2-essentials_build\bin\ffmpeg.exe"
+$FfmpegFile = @{ file = "ffmpeg-9.1-essentials_build.7z"; sha256 = "835b9a733445ba7a56a37a26cf7bde84e2f3ce7da2a8ec984276bb2abb1b922c"; bytes = 36671021 }
+$FfmpegUrl  = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/$($FfmpegFile.file)"
+$FfmpegExe  = Join-Path $FfmpegDir "ffmpeg-9.1-essentials_build\bin\ffmpeg.exe"
 
 $filmWhy = ""
 if (-not (Test-Path $FfmpegExe) -and -not ($SkipFilm -or $SkipModels -or $CheckOnly)) {
@@ -1233,7 +1457,7 @@ if (-not (Test-Path $FfmpegExe) -and -not ($SkipFilm -or $SkipModels -or $CheckO
     }
 }
 if (Test-Path $FfmpegExe) {
-    Note "OK" "Film Studio (ffmpeg)" "ffmpeg 9.0.2 in $FfmpegDir"
+    Note "OK" "Film Studio (ffmpeg)" "ffmpeg 9.1 in $FfmpegDir"
 } elseif ($SkipFilm -or $SkipModels -or $CheckOnly) {
     Note "INFO" "Film Studio (ffmpeg)" "not installed. Run NemoDoc without -SkipFilm to fetch it (about 35 MB)."
 } else {

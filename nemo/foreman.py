@@ -25,7 +25,7 @@ from pathlib import Path
 
 @dataclass
 class Job:
-    kind: str            # "step", "story", "cover", "model" or "slice"
+    kind: str            # "step", "story", "cover", "model", "slice", "test" or "eval"
     owner: str           # the project or story it belongs to
     what: str            # the step's key, or "write" / "cover"
     mode: str | None     # the model mode it needs, or None
@@ -46,7 +46,8 @@ def department(job: Job) -> str:
         from . import steps
         from .staff import STAFF
         return STAFF[steps.get(job.what).owner].department
-    return {"model": "art_studio", "slice": "printshop"}.get(job.kind, "library")
+    return {"model": "art_studio", "slice": "printshop", "test": "computer_lab",
+            "eval": "computer_lab"}.get(job.kind, "library")
 
 
 def model_job(doc: dict) -> Job:
@@ -62,6 +63,25 @@ def model_job(doc: dict) -> Job:
 
 def slice_job(name: str) -> Job:
     return Job("slice", name, "slice", None, ["print", "slice", name])
+
+
+# The Computer Lab's (owner 2026-12-06, "look at improving their skills"): a firmware
+# test needs no model; a ship check loads both its modes itself and stops them after,
+# so no model is loaded when it ends (_after).
+def test_job(project: str) -> Job:
+    return Job("test", project, "test", None, ["--project", project, "test"])
+
+
+def eval_job(candidate: str, base: str = "talk") -> Job:
+    return Job("eval", f"ship check {candidate}", "eval", None,
+               ["eval", "--base", base, "--candidate", candidate])
+
+
+def _after(job: Job, current: str | None) -> str | None:
+    """The model loaded once a job is done."""
+    if job.kind == "eval":
+        return None
+    return job.mode or current
 
 
 def queue_path() -> Path:
@@ -102,12 +122,14 @@ def order(jobs: list[Job], loaded: str | None = None) -> list[Job]:
     while left:
         ready = [j for j in left
                  if not any(k.owner == j.owner for k in left[:left.index(j)])]
-        pick = (next((j for j in ready if j.mode is None or j.mode == current), None)
-                or ready[0])
+        # A ship check unloads the model when it ends: it goes when nothing ready can
+        # use the model that is loaded, or first when none is.
+        keeps = [j for j in ready if j.kind != "eval" and (j.mode is None or j.mode == current)]
+        unloads = [j for j in ready if j.kind == "eval"]
+        pick = (keeps or unloads or ready)[0] if current else             next((j for j in ready if j.mode is None), ready[0])
         out.append(pick)
         left.remove(pick)
-        if pick.mode:
-            current = pick.mode
+        current = _after(pick, current)
     return out
 
 
@@ -116,7 +138,8 @@ def loads(jobs: list[Job], loaded: str | None = None) -> int:
     n, current = 0, loaded
     for j in jobs:
         if j.mode and j.mode != current:
-            n, current = n + 1, j.mode
+            n += 1
+        current = _after(j, current)
     return n
 
 
@@ -147,6 +170,7 @@ def run(cfg, say=print, start_mode=None, run_job=None) -> list[tuple[Job, bool]]
         ok = run_job(j)
         say(f"Foreman: {j.label} {'passed' if ok else 'FAILED'} ({time.time() - t:.0f} s).")
         done.append((j, ok))
+        current = _after(j, current)
         if not ok:
             failed_owners.add(j.owner)
     finished = {id(j) for j, _ in done}

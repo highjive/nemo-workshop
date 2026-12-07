@@ -18,7 +18,7 @@ from pathlib import Path
 
 import yaml
 
-from . import checks, concept, drawings, enclosure, firmware, harness, schematic
+from . import checks, concept, drawings, enclosure, firmware, fitcheck, harness, schematic
 from .checks import FAIL, Result
 from .checks import harness as harness_checks
 from .checks.runners import TOOLS_FAILED
@@ -1044,6 +1044,20 @@ class Pipeline:
         layout =self.p.housing_script.parent / "layout.json"
         if enclosure.keep_apart_pairs(parts) and layout.exists():
             results.append(self.check_keep_apart(layout, parts))
+        # The Fitter (2026-11-29, nemo/fitcheck.py): every part against the solid
+        # CadQuery wrote, by SolidCraft. Only where Nemo laid the parts out itself
+        # (layout.json): a model-written script has no places to check against.
+        if generated.status == checks.PASS and layout.exists():
+            try:
+                wall = enclosure.box_for(brief.envelope_mm, hw).wall
+            except enclosure.EnclosureError:
+                wall = None
+            fit = (fitcheck.check(self.p.housing_stl.with_suffix(".step"), layout, parts, wall)
+                   if wall is not None else None)
+            if fit is not None:
+                results.append(fit)
+            elif fitcheck.cli() is None:
+                notes.append(fitcheck.NOT_INSTALLED)
         ok = all(r.ok for r in results)
         self.p.commit("enclosure", "housing generated")
         back = None
@@ -1051,7 +1065,8 @@ class Pipeline:
             # The script failing, or its mesh failing, is this step's own
             # output. Cut-outs that do not match the parts is a parts matter.
             own = any(not r.ok for r in results
-                      if r.name in ("enclosure_script", "solid", "thickness", "drawing"))
+                      if r.name in ("enclosure_script", "solid", "thickness", "drawing",
+                                    fitcheck.NAME))
             back = "enclosure" if own else "parts"
             if not own and any(not r.ok for r in results if r.name == "keep_apart"):
                 back = "brief"             # the envelope is too small for it

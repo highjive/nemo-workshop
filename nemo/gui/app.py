@@ -226,6 +226,21 @@ class NemoApp(tk.Tk):
         self._timers["mem"] = self.after(200, self._tick_memory)
         self._timers["job"] = self.after(150, self._tick_job)
 
+    # D293 (2026-11-22, every screen opened in turn): Nemo opens maximised (D214), but
+    # going Home withdraws this window and coming back un-maximised it on Windows: it
+    # came back 728 high on a 720-pixel work area, and the foot of every department
+    # (its action buttons, the Doctors' whole row) sat under the taskbar.
+    def withdraw(self):
+        if self.state() == "zoomed":
+            self._was_zoomed = True
+        super().withdraw()
+
+    def deiconify(self):
+        super().deiconify()
+        if getattr(self, "_was_zoomed", False) and sys.platform.startswith("win"):
+            self._was_zoomed = False
+            self.state("zoomed")
+
     # ---------------------------------------------------------- style
     def _style(self):
         s = ttk.Style(self)
@@ -1670,8 +1685,8 @@ class NemoApp(tk.Tk):
     def refresh_projects(self, select=None):
         names = C.list_projects(self.cfg)
         self.proj_list.delete(0, "end")
-        for n in names:
-            self.proj_list.insert("end", C.display_name(n, self.cfg))
+        for shown in C.display_names(names, self.cfg):
+            self.proj_list.insert("end", shown)
         self._project_names = names
         if not names:
             self.tabs.pack_forget(); self.empty.pack(fill="both", expand=True)
@@ -5111,7 +5126,8 @@ class IllustratedRoom(tk.Toplevel):
         # Short enough for its buttons to show inside Nemo's window on a 768-pixel screen.
         self.H = min(type(self).H, self.winfo_screenheight() - 250)
         name = DEPARTMENTS[key].name
-        self.title(f"The {name}"); self.configure(bg=T.SHELL); self.resizable(False, False)
+        from ..asks import called         # D295: "Gaming", not "The Gaming"
+        self.title(called(key)[:1].upper() + called(key)[1:]); self.configure(bg=T.SHELL); self.resizable(False, False)
         app.embed_later(self)                                    # inside Nemo's window
         # Nemo's own paintings, not the Storeroom's shelf (owner, 2026-10-29; nemo/art.py).
         from .. import art
@@ -5202,6 +5218,25 @@ class IllustratedRoom(tk.Toplevel):
         self.list_note = ttk.Label(side, style="Muted.TLabel", wraplength=T.scaled(250, app.text_percent),
                                    justify="left")
         self.list_note.pack(side="bottom", anchor="w", pady=(0, 6))
+        # D300 (2026-11-22): long names (an audiobook's chapters, the Theatre's videos)
+        # were cut off at the list's edge; a scroll bar shows when one is wider.
+        self.list_x = ttk.Scrollbar(side, orient="horizontal", command=self.list_box.xview)
+        self.list_box.config(xscrollcommand=self.list_x.set)
+        self.list_box.bind("<Configure>", lambda e: self._fit_list_x(), add="+")
+
+    def _fit_list_x(self):
+        """The list's scroll bar, shown only when a name is wider than the list."""
+        import tkinter.font as tkfont
+        try:
+            font = tkfont.Font(font=self.list_box.cget("font"))
+            widest = max((font.measure(e.label) for e in self.entries), default=0)
+            if widest > self.list_box.winfo_width() - 8:
+                if not self.list_x.winfo_manager():
+                    self.list_x.pack(side="bottom", fill="x", after=self.list_note)
+            elif self.list_x.winfo_manager():
+                self.list_x.pack_forget()
+        except tk.TclError:
+            pass                                   # closed meanwhile
 
     def _entry_tab(self):
         f = self.tab_entry
@@ -5227,7 +5262,9 @@ class IllustratedRoom(tk.Toplevel):
         self.list_box.delete(0, "end")
         for e in self.entries:
             self.list_box.insert("end", e.label)
-        self.list_note.config(text=problem or ("" if self.entries else self.desk.empty))
+        # D301: "Nothing in stock yet." was said here AND as the page's title: once now.
+        self.list_note.config(text=problem)
+        self._fit_list_x()
         at = next((i for i, e in enumerate(self.entries) if e.id == was), 0 if self.entries else None)
         if at is not None:
             self.list_box.selection_set(at); self.list_box.see(at)
@@ -6049,6 +6086,22 @@ class FilmStudio(tk.Toplevel):
         ttk.Button(low, text="Slideshow of these", command=self.slideshow).pack(side="left", padx=6)
         self.vids.pack(side="left", fill="both", expand=True)
         ttk.Button(low, text="Join these", command=self.join).pack(side="left", padx=6)
+        # The Anime Studio (owner, 2026-11-24; nemo/anime.py): a plan you write and
+        # approve, checked in code before anything is painted.
+        from .. import anime
+        self.A = anime
+        arow = ttk.Frame(self, style="Panel.TFrame"); arow.pack(fill="x", pady=(8, 0))
+        ttk.Label(arow, text="Anime", style="PanelMuted.TLabel").pack(side="left")
+        self.anime = ttk.Combobox(arow, state="readonly", width=26)
+        self.anime.pack(side="left", padx=6)
+        ttk.Button(arow, text="New plan", command=self.anime_new).pack(side="left")
+        ttk.Button(arow, text="From this story", command=self.anime_story).pack(side="left", padx=4)
+        ttk.Button(arow, text="Open the plan", command=self.anime_open).pack(side="left")
+        ttk.Button(arow, text="Check", command=self.anime_check).pack(side="left", padx=4)
+        self.btn_anime = ttk.Button(arow, text="Make the anime", style="Primary.TButton",
+                                    command=self.anime_make)
+        self.btn_anime.pack(side="left")
+        self.anime_refresh()
         bar = ttk.Frame(self, style="Panel.TFrame"); bar.pack(fill="x", pady=(6, 0))
         self.note = ttk.Label(bar, style="PanelMuted.TLabel", text="", wraplength=700, justify="left")
         self.note.pack(side="left")
@@ -6070,9 +6123,10 @@ class FilmStudio(tk.Toplevel):
         self.note.config(text=f"{len(plan.scenes)} scene(s). The plan is {path}; change it there if you like.")
         return plan
 
-    def _go(self, work, what: str):
+    def _go(self, work, what: str, button=None):
         import threading
-        self.btn_make.config(state="disabled")
+        button = button or self.btn_make
+        button.config(state="disabled")
         self.note.config(text=f"{what}...")
         box = {}
 
@@ -6087,7 +6141,7 @@ class FilmStudio(tk.Toplevel):
             if t.is_alive():
                 self._job = self.after(500, wait); return
             self._job = None
-            self.btn_make.config(state="normal")
+            button.config(state="normal")
             if "e" in box:
                 self.note.config(text=f"Not made: {box['e']}."); return
             made = box["made"]
@@ -6115,6 +6169,126 @@ class FilmStudio(tk.Toplevel):
         self._go(lambda: self.F.join_clips(self.app.cfg, "joined " + datetime.now().strftime("%Y-%m-%d %H%M"),
                                            chosen), "Joining the clips")
 
+    # ---- the Anime Studio
+    def anime_refresh(self, choose: str = ""):
+        self.anime_plans = self.A.projects(self.app.cfg)
+        titles = []
+        for d in self.anime_plans:
+            try:
+                titles.append(self.A.load(d / "anime.yml").title or d.name)
+            except self.A.AnimeError:
+                titles.append(d.name)
+        self.anime.config(values=titles)
+        if titles:
+            self.anime.current(titles.index(choose) if choose in titles else 0)
+
+    def _anime_plan(self):
+        i = self.anime.current()
+        if not (0 <= i < len(self.anime_plans)):
+            self.note.config(text="There is no anime plan yet: press New plan, or From this story.")
+            return None, None
+        path = self.anime_plans[i] / "anime.yml"
+        try:
+            return self.A.load(path), path
+        except self.A.AnimeError as exc:
+            self.note.config(text=f"The plan cannot be read: {exc}. Open it and put it right.")
+            return None, path
+
+    def _anime_write(self, plan):
+        path = self.A.plan_file(self.app.cfg, plan.title)
+        if path.is_file():
+            self.note.config(text=f"{plan.title!r} has a plan already; it is chosen below.")
+        else:
+            self.A.save(self.app.cfg, plan)
+            self.note.config(text=f"Plan written for {plan.title!r}. Open the plan to change it, "
+                                  "then Check.")
+        self.anime_refresh(plan.title)
+
+    def anime_new(self):
+        from tkinter import simpledialog
+        title = simpledialog.askstring("New anime", "The anime's title:", parent=self)
+        if title and title.strip():
+            self._anime_write(self.A.example(title.strip()))
+
+    def anime_story(self):
+        story = self._story()
+        if story is None:
+            self.note.config(text="There is no story yet: write one in the Library."); return
+        try:
+            plan = self.A.from_story(story)
+        except self.F.FilmError as exc:
+            self.note.config(text=f"Not drafted: {exc}.")
+            return
+        from ..router import Router
+        router = Router(self.app.cfg)
+        if self.A.plan_file(self.app.cfg, plan.title).is_file():
+            self._anime_write(plan)                     # says it has one; nothing asked
+            return
+        if not router.local_up():
+            self._anime_write(plan)
+            self.note.config(text=self.note.cget("text") + " No language model is loaded, so "
+                             "the looks, places and pictures are yours to write (or load the "
+                             "talk model, delete the plan and draft it again).")
+            return
+        # D304: the Designer (the model) writes the looks, places and pictures, on a
+        # thread: on the AH531 it reads for minutes.
+        import threading
+        self.btn_anime.config(state="disabled")
+        self.note.config(text="The Designer is writing the looks, places and pictures...")
+        box = {}
+
+        def run():
+            try:
+                box["faults"] = self.A.design(plan, story, router, say=lambda s: None)
+            except Exception as exc:                                # noqa: BLE001
+                box["faults"] = [str(exc)]
+        t = threading.Thread(target=run, daemon=True); t.start()
+
+        def wait():
+            if t.is_alive():
+                self._job = self.after(500, wait); return
+            self._job = None
+            self.btn_anime.config(state="normal")
+            self._anime_write(plan)
+            if box["faults"]:
+                self.note.config(text=self.note.cget("text") + " The Designer's words could "
+                                 "not be used (" + "; ".join(box["faults"]) + "): it is a draft.")
+        wait()
+
+    def anime_open(self):
+        plan, path = self._anime_plan()
+        if path is not None:
+            C.open_path(path)
+
+    def anime_check(self):
+        plan, path = self._anime_plan()
+        if plan is None:
+            return None
+        music = self.A.find_music(self.app.cfg, plan.music)
+        r = self.A.check(plan, self.app.cfg,
+                         music_found=(music is not None) if plan.music else None)
+        self.out.delete("1.0", "end")
+        for line in self.A.describe(plan, r):
+            self.out.insert("end", line + "\n")
+        for n in r.problems:
+            self.out.insert("end", f"\nSTOP: {n}")
+        for n in r.notes:
+            self.out.insert("end", f"\nnote: {n}")
+        self.note.config(text="Ready to make." if r.ok else
+                         "Not ready: open the plan, put the STOPs right, and check again.")
+        return (plan, music) if r.ok else None
+
+    def anime_make(self):
+        ready = self.anime_check()
+        if ready is None:
+            return
+        plan, music = ready
+        paint = self.paint.get()
+        self._go(lambda: self.A.make(self.app.cfg, plan, paint=paint, music_path=music,
+                                     say=lambda s: None),
+                 "Making the anime" + ("" if paint else " (cards: tick Paint the pictures to paint)"),
+                 self.btn_anime)
+
     def destroy(self):
         # docs/design-rules.md, mistake 2: a pending after() outlives its widget.
         if self._job:
@@ -6124,6 +6298,10 @@ class FilmStudio(tk.Toplevel):
                 pass
             self._job = None
         super().destroy()
+
+
+# D298: the Game Studio showed its own key "by_model" as a game's kind.
+KIND_SHOWN = {"by_model": "written by the model"}
 
 
 class GameStudio(tk.Toplevel):
@@ -6162,7 +6340,7 @@ class GameStudio(tk.Toplevel):
     def refresh(self):
         self.tree.delete(*self.tree.get_children())
         for g in self.G.games(self.app.cfg):
-            self.tree.insert("", "end", iid=g["name"], values=(g["title"], g["kind"]))
+            self.tree.insert("", "end", iid=g["name"], values=(g["title"], KIND_SHOWN.get(g["kind"], g["kind"])))
 
     def chosen(self):
         sel = self.tree.selection()

@@ -22,3 +22,5 @@ install/live-build/* text eol=lf
 /.claude export-ignore
 /CLAUDE.md export-ignore
 /tests/test_claude_hooks.py export-ignore
+# Applied to an upstream file that has CR LF lines: kept byte for byte.
+install/acestep/threads.patch -text

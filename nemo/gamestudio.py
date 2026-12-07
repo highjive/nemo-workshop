@@ -107,6 +107,7 @@ class Spec:
     gravity: float = 1.0
     player_colour: str = "orange"
     back: str = "day"
+    setting: str = ""                # what the backdrop shows (gameart.SETTINGS), "" = none named
     seed: int = 1
     idea: str = ""
     said: list[str] = field(default_factory=list)   # what was read, and what was chosen
@@ -205,6 +206,10 @@ def design(idea: str, kind: str | None = None) -> Spec:
         spec.player_colour = colour
         said.append(f"a {colour} player (your words)")
     spec.back = next((b for b, words in BACKS.items() if _has(t, *words)), "day")
+    from . import gameart
+    spec.setting = gameart.setting_of(t)
+    if spec.setting:
+        said.append(f"setting: {spec.setting} (your words)")
     spec.seed = sum(ord(ch) for ch in t) % 100000 + 1
     spec.said = said
     return spec
@@ -297,9 +302,13 @@ def _q(text: str) -> str:
     return json.dumps(text)
 
 
-def platformer_script(spec: Spec, levels: list[Level]) -> str:
+def platformer_script(spec: Spec, levels: list[Level], art=None) -> str:
     """main.gd, written by code (no model). Godot 4.7: no typed overrides (4.7 wants an
-    explicit return from those), every node made here, nothing loaded from files."""
+    explicit return from those), every node made here. Pictures and sounds come through
+    NemoArt (nemo/gameart.py); where one is missing a shape is drawn, as before (D307)."""
+    from . import gameart
+    art = art or gameart.Art()
+    box = art.player_box()
     g, v, speed = physics(spec)
     return f'''# {spec.title}: written by Nemo's Game Studio from the idea:
 #   {spec.idea}
@@ -316,6 +325,8 @@ const SPEED = {speed:.1f}
 const PLAYER_COLOUR = {_colour(COLOURS[spec.player_colour])}
 const BACK_COLOUR = {_colour(BACK_COLOURS[spec.back])}
 const FALL_Y = 900.0
+const PLAYER_BOX = Vector2({box[0]}, {box[1]})
+const PLAYER_DRAW = {gameart.HEIGHTS["player"]}.0
 const LEVELS = {_gd_levels(levels)}
 
 var level = 0
@@ -326,16 +337,20 @@ var label = null
 var message = ""
 var testing = false
 var frames = 0
+var clock = 0.0
 
 
 func _ready():
 	testing = "--nemo-test" in OS.get_cmdline_user_args()
 	RenderingServer.set_default_clear_color(BACK_COLOUR)
+	NemoArt.backdrop(self)
 	var hud = CanvasLayer.new()
 	add_child(hud)
 	label = Label.new()
 	label.position = Vector2(16, 12)
 	label.add_theme_font_size_override("font_size", 24)
+	label.add_theme_constant_override("outline_size", 6)
+	label.add_theme_color_override("font_outline_color", Color(0, 0, 0))
 	hud.add_child(label)
 	build(0)
 
@@ -368,9 +383,11 @@ func add_platform(x, y, w):
 	rect.size = Vector2(w, {THICK})
 	shape.shape = rect
 	body.add_child(shape)
-	var look = ColorRect.new()
-	look.color = Color(0.36, 0.25, 0.14)
-	look.size = Vector2(w, {THICK})
+	var look = NemoArt.ground(w, {THICK})
+	if look == null:
+		look = ColorRect.new()
+		look.color = Color(0.36, 0.25, 0.14)
+		look.size = Vector2(w, {THICK})
 	look.position = Vector2(-w / 2.0, -{THICK} / 2.0)
 	body.add_child(look)
 	world.add_child(body)
@@ -384,10 +401,14 @@ func add_coin(x, y):
 	circle.radius = 14.0
 	shape.shape = circle
 	area.add_child(shape)
-	var look = Polygon2D.new()
-	look.polygon = PackedVector2Array([Vector2(0, -12), Vector2(12, 0), Vector2(0, 12), Vector2(-12, 0)])
-	look.color = Color(1.0, 0.8, 0.1)
+	var look = NemoArt.sprite("collect", {gameart.HEIGHTS["collect"]})
+	if look == null:
+		look = Polygon2D.new()
+		look.polygon = PackedVector2Array([Vector2(0, -12), Vector2(12, 0), Vector2(0, 12), Vector2(-12, 0)])
+		look.color = Color(1.0, 0.8, 0.1)
+	look.name = "Look"
 	area.add_child(look)
+	area.add_to_group("bob")
 	area.body_entered.connect(func(body): collect(area, body))
 	world.add_child(area)
 
@@ -400,15 +421,20 @@ func add_goal(x, y):
 	rect.size = Vector2(24, 80)
 	shape.shape = rect
 	area.add_child(shape)
-	var pole = ColorRect.new()
-	pole.color = Color(0.9, 0.9, 0.9)
-	pole.size = Vector2(6, 80)
-	pole.position = Vector2(-3, -40)
-	area.add_child(pole)
-	var flag = Polygon2D.new()
-	flag.polygon = PackedVector2Array([Vector2(3, -40), Vector2(34, -28), Vector2(3, -16)])
-	flag.color = Color(0.9, 0.2, 0.2)
-	area.add_child(flag)
+	var look = NemoArt.sprite("goal", {gameart.HEIGHTS["goal"]})
+	if look != null:
+		look.position = Vector2(0, 40 - {gameart.HEIGHTS["goal"]} / 2.0)
+		area.add_child(look)
+	else:
+		var pole = ColorRect.new()
+		pole.color = Color(0.9, 0.9, 0.9)
+		pole.size = Vector2(6, 80)
+		pole.position = Vector2(-3, -40)
+		area.add_child(pole)
+		var flag = Polygon2D.new()
+		flag.polygon = PackedVector2Array([Vector2(3, -40), Vector2(34, -28), Vector2(3, -16)])
+		flag.color = Color(0.9, 0.2, 0.2)
+		area.add_child(flag)
 	area.body_entered.connect(func(body): reach_goal(body))
 	world.add_child(area)
 
@@ -418,13 +444,18 @@ func make_player(x, y):
 	body.position = Vector2(x, y)
 	var shape = CollisionShape2D.new()
 	var rect = RectangleShape2D.new()
-	rect.size = Vector2(32, 44)
+	rect.size = PLAYER_BOX
 	shape.shape = rect
 	body.add_child(shape)
-	var look = ColorRect.new()
-	look.color = PLAYER_COLOUR
-	look.size = Vector2(32, 44)
-	look.position = Vector2(-16, -22)
+	var look = NemoArt.sprite("player", PLAYER_DRAW)
+	if look == null:
+		look = ColorRect.new()
+		look.color = PLAYER_COLOUR
+		look.size = PLAYER_BOX
+		look.position = -PLAYER_BOX / 2.0
+	else:
+		look.position = Vector2(0, PLAYER_BOX.y / 2.0 - PLAYER_DRAW / 2.0)
+	look.name = "Look"
 	body.add_child(look)
 	var camera = Camera2D.new()
 	camera.name = "Camera"
@@ -435,12 +466,14 @@ func make_player(x, y):
 func collect(area, body):
 	if body == player and is_instance_valid(area):
 		score += 1
+		NemoArt.play("collect")
 		area.queue_free()
 
 
 func reach_goal(body):
 	if body != player or testing:
 		return
+	NemoArt.play("goal")
 	if level + 1 < LEVELS.size():
 		call_deferred("build", level + 1)
 	else:
@@ -454,14 +487,24 @@ func _physics_process(delta):
 	if not testing:
 		dir = Input.get_axis("ui_left", "ui_right")
 	player.velocity.x = dir * SPEED
+	clock += delta
+	var look = player.get_node("Look")
+	if look is Sprite2D and dir != 0.0:
+		look.flip_h = dir < 0.0
 	if player.is_on_floor():
 		player.velocity.y = 0.0
 		if not testing and (Input.is_action_just_pressed("ui_accept") or Input.is_action_just_pressed("ui_up")):
 			player.velocity.y = -JUMP
+			NemoArt.play("jump")
 	else:
 		player.velocity.y += GRAVITY * delta
 	player.move_and_slide()
+	for c in get_tree().get_nodes_in_group("bob"):
+		var l = c.get_node_or_null("Look")
+		if l != null:
+			l.position.y = sin(clock * 3.0 + c.position.x * 0.01) * 4.0
 	if player.position.y > FALL_Y:
+		NemoArt.play("fall")
 		call_deferred("build", level)
 	label.text = "%s   Level %d of %d   %s: %d   %s" % [TITLE, level + 1, LEVELS.size(), COLLECT.capitalize(), score, message]
 	if testing:
@@ -501,6 +544,10 @@ window/stretch/aspect="expand"
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+
+[autoload]
+
+NemoArt="*res://nemo_art.gd"
 """
 
 SCENE = """[gd_scene format=3]
@@ -551,6 +598,8 @@ def write_project(where: Path, spec: Spec, script: str, harness: bool = False) -
                                      newline="\n")
     if harness:
         (where / "nemo_test.gd").write_text(HARNESS, encoding="utf-8", newline="\n")
+    from . import gameart
+    (where / "nemo_art.gd").write_text(gameart.ART_SCRIPT, encoding="utf-8", newline="\n")
     (where / "main.gd").write_text(script, encoding="utf-8", newline="\n")
     (where / "spec.json").write_text(json.dumps(asdict(spec), indent=2), encoding="utf-8")
     return where
@@ -652,9 +701,12 @@ class Made:
     by_model: bool = False
 
 
-def make(cfg, idea: str, router=None, say=print) -> Made:
+def make(cfg, idea: str, router=None, say=print, paint: bool = True,
+         art_from: Path | None = None) -> Made:
     """An idea to a tested game, in <paths.studio>/<name>. Kinds by code; any other
-    idea by the model (router), if one is given and loaded."""
+    idea by the model (router), if one is given and loaded. `paint`: the Game Studio's
+    Artist paints its pictures (gameart); `art_from`: pictures already painted for it
+    (paint_ahead: before the model took the GPU)."""
     ok, why = available(cfg)
     if not ok:
         raise StudioError(why)
@@ -666,13 +718,16 @@ def make(cfg, idea: str, router=None, say=print) -> Made:
             raise StudioError("that idea is no kind Nemo builds by code (it builds: "
                               + ", ".join(KINDS) + "); the model is needed for it: load "
                               "Game mode and ask again")
-        return _by_model(cfg, idea, router, root, taken, say)
+        return _by_model(cfg, idea, router, root, taken, say, art_from, paint)
     spec = design(idea, kind)
     say(f"Game Designer: a {kind}, '{spec.title}': " + "; ".join(spec.said) + ".")
     levels = build_levels(spec)
     say(f"Level Designer: {len(levels)} level(s), every jump checked.")
-    where = write_project(root / L.name_for(spec.title, taken).replace(" ", "-"), spec,
-                          platformer_script(spec, levels))
+    where = root / L.name_for(spec.title, taken).replace(" ", "-")
+    art = _art(cfg, where, art_from, paint, say, player=spec.player, collect=spec.collect,
+               goal=spec.goal, setting=spec.setting, back=spec.back,
+               sky=BACK_COLOURS[spec.back], seed=spec.seed)
+    where = write_project(where, spec, platformer_script(spec, levels, art))
     say(f"Programmer: written by code to {where}.")
     check = test(where, cfg, levels=len(levels))
     say(f"Tester: {'passed' if check.ok else 'FAILED'}: " + "; ".join(check.lines[-3:]))
@@ -682,8 +737,12 @@ def make(cfg, idea: str, router=None, say=print) -> Made:
 
 
 MODEL_SYSTEM = """You write one Godot 4.7 GDScript file, main.gd, for a small 2D game.
-It is attached to a Node2D. Build every node in code (no scenes, no files, no images):
+It is attached to a Node2D. Build every node in code (no scenes, no files of your own):
 shapes from ColorRect, Polygon2D, CollisionShape2D with RectangleShape2D or CircleShape2D.
+Nemo may have made pictures and sounds for the game. NemoArt.sprite(<name>, <height>)
+gives a Sprite2D of the picture <name>, facing right, scaled to <height> pixels, or null
+when there is none: then draw a shape instead. NemoArt.backdrop(self) puts the
+background picture behind the game. NemoArt.play(<name>) plays a sound, or nothing.
 Read input with Input.get_axis("ui_left", "ui_right"), Input.is_action_pressed and
 Input.is_action_just_pressed on ui_left, ui_right, ui_up, ui_down and ui_accept.
 Show the score and how to play with a Label on a CanvasLayer.
@@ -805,17 +864,94 @@ def slips(script: str) -> tuple[str, list[str]]:
         fixed.append(f"'for i in a..b' made 'for i in range(a, b)' ({n})")
     text, again = redeclared(text)
     fixed += again
+    text, n = empty_bodies(text)
+    if n:
+        fixed.append(f"'pass' put in {n} function(s) with no body")
     return text, fixed
 
 
-def _by_model(cfg, idea, router, root, taken, say) -> Made:
+def empty_bodies(script: str) -> tuple[str, int]:
+    """A function whose body is only comments or nothing gets 'pass' (D311, 2026-12-06:
+    Gemma wrote '_physics_process' holding one comment, and Godot stopped: "Expected
+    indented block after function declaration")."""
+    rows = script.splitlines()
+    out, n = [], 0
+    for k, row in enumerate(rows):
+        out.append(row)
+        if not re.match(r"^(?:static\s+)?func\s+\w+\s*\(.*\)\s*(?:->\s*\w+\s*)?:\s*(?:#.*)?$", row):
+            continue
+        body = False
+        for nxt in rows[k + 1:]:
+            if not nxt.strip() or nxt.strip().startswith("#"):
+                continue
+            body = nxt[:1] in ("\t", " ")
+            break
+        if not body:
+            out.append("\tpass")
+            n += 1
+    return "\n".join(out) + "\n", n
+
+
+def _art(cfg, where: Path, art_from, paint: bool, say, **subjects):
+    """The game's pictures and sounds (gameart), said by the Artist."""
+    from . import gameart
+    if art_from is not None and Path(art_from).is_dir():
+        gameart.move(Path(art_from), where)
+        art = gameart.load(where)
+    else:
+        if paint:
+            say("Artist: painting the game's pictures.")
+        art = gameart.make(cfg, where, paint=paint, say=lambda m: None, **subjects)
+    say("Artist: " + "; ".join(art.said) + ".")
+    return art
+
+
+def model_subjects(idea: str) -> dict:
+    """What a game of no known kind shows, read from the idea by code: who you play,
+    what you collect, the goal, the setting (for its pictures, D311)."""
+    from . import gameart
+    t = " ".join(idea.split())
+    who = re.search(_PLAYS, t, re.I)
+    what = re.search(r"\bcollect(?:s|ing)?\s+(?:all\s+(?:the\s+)?)?(?:\d+\s+)?(?:the\s+)?" + _NOUN,
+                     t, re.I)
+    goal = re.search(r"\b(?:reach(?:es)?|get(?:s)?\s+to|find(?:s)?)\s+(?:the\s+)?" + _NOUN, t, re.I)
+    back = next((b for b, words in BACKS.items() if _has(t, *words)), "day")
+    return {"player": who.group(1).lower() if who else "a small hero",
+            "collect": what.group(1).lower().rstrip(".") if what else "",
+            "goal": goal.group(1).lower().rstrip(".") if goal else "",
+            "setting": gameart.setting_of(t), "back": back, "sky": BACK_COLOURS[back],
+            "seed": sum(ord(ch) for ch in t) % 100000 + 1}
+
+
+def paint_ahead(cfg, idea: str, say=print) -> Path | None:
+    """A model's game: its pictures painted BEFORE the model is loaded (painting needs
+    about 5 GB of the GPU and the game model holds 3.4 GB), staged in the studio
+    folder; make(art_from=) moves them into the game."""
+    from . import gameart
+    ok, why = gameart.painting_ready(cfg)
+    if not ok:
+        say(f"Artist: no pictures: {why}.")
+        return None
+    staged = folder(cfg) / ".art-staged"
+    if staged.exists():
+        import shutil
+        shutil.rmtree(staged, ignore_errors=True)
+    say("Artist: painting the game's pictures before the model is loaded.")
+    gameart.make(cfg, staged, say=lambda m: None, **model_subjects(idea))
+    return staged
+
+
+def _by_model(cfg, idea, router, root, taken, say, art_from=None, paint=True) -> Made:
     spec = Spec("by_model", model_title(idea), idea=idea,
                 said=["no kind Nemo builds by code fits it: the model wrote the script"])
     where = root / L.name_for(spec.title, taken).replace(" ", "-")
+    art = _art(cfg, where, art_from, paint and art_from is not None, say,
+               **model_subjects(idea))
+    ask_art = art_note(art)
     ask, check, script = idea, Check(False), ""
     for attempt in range(1, TRIES + 1):
         say(f"Programmer: the model writes the script (try {attempt} of {TRIES}).")
-        reply = router.ask("template_fill", MODEL_SYSTEM, ask, max_tokens=3000)
+        reply = router.ask("template_fill", MODEL_SYSTEM, ask + ask_art, max_tokens=3000)
         m = re.search(r"```(?:gdscript|gd)?\s*\n(.*?)```", reply.text, re.S)
         script, fixed = slips((m.group(1) if m else reply.text).strip() + "\n")
         if fixed:
@@ -845,6 +981,19 @@ def _by_model(cfg, idea, router, root, taken, say) -> Made:
     (where / "README.md").write_text(readme(spec, check, by_model=True), encoding="utf-8")
     _record(cfg, check)
     return Made(where, spec, check, by_model=True)
+
+
+def art_note(art) -> str:
+    """What the model is told of the pictures and sounds made for its game."""
+    parts = []
+    if art.sprites:
+        parts.append("pictures: " + ", ".join(f'"{r}"' for r in art.sprites)
+                     + " (the player is \"player\")" * ("player" in art.sprites))
+    if art.backdrop:
+        parts.append("a backdrop")
+    if art.sounds:
+        parts.append("sounds: " + ", ".join(f'"{s}"' for s in art.sounds))
+    return ("\n\nNemo made for this game: " + "; ".join(parts) + ".") if parts else ""
 
 
 def _record(cfg, check: Check) -> None:

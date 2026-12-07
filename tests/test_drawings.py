@@ -140,7 +140,7 @@ class TestItsPlaceInNemo(unittest.TestCase):
     def test_the_enclosure_step_carries_it_as_its_own_check(self):
         src = (APP / "nemo" / "pipeline.py").read_text(encoding="utf-8")
         self.assertIn("self._drawing = drawings.enclosure_drawing(", src)
-        self.assertIn('"thickness", "drawing")', src)
+        self.assertIn('"thickness", "drawing",', src)
 
     def test_pinned_alike_in_nemodoc_and_the_doctors_look(self):
         doc = (APP / "NemoDoc.ps1").read_text(encoding="utf-8-sig")

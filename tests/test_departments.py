@@ -40,7 +40,7 @@ class TestTheRoster(unittest.TestCase):
                                                 "Clerk", "Foreman", "Timekeeper"])
         self.assertEqual(titles("workshop"), ["Researcher", "Writer", "Designer", "Inspector",
                                               "Clerk", "Datasheet Reader", "Second Opinion", "PCB Designer",
-                                              "Woodworker", "Foreman", "Timekeeper"])
+                                              "Fitter", "Woodworker", "Foreman", "Timekeeper"])
         self.assertEqual(titles("computer_lab"), ["Writer", "Designer", "Coder", "Tester",
                                                   "Technician", "Reverse Engineer", "Quality Inspector", "Rebuilder",
                                                   "Foreman", "Timekeeper"])
@@ -68,7 +68,7 @@ class TestTheRoster(unittest.TestCase):
         # the Art Studio's three on 2026-10-22.
         built = {"library.timekeeper", "library.archivist", "library.foreman",
                  "workshop.foreman", "workshop.timekeeper", "workshop.clerk",
-                 "computer_lab.technician",
+                 "computer_lab.technician", "computer_lab.foreman", "computer_lab.timekeeper",
                  "art_studio.foreman", "art_studio.timekeeper", "art_studio.clerk"}
         for title in ("Timekeeper", "Archivist", "Foreman", "Clerk", "Technician"):
             found = [e for e in staff.STAFF.values() if e.title == title]

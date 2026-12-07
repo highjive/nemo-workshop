@@ -19,6 +19,10 @@
 # after the build and not installed if it would not load.
 set -eu
 
+# D313: one compile job per 2 GB free, never more than the cores: a job per core
+# on 12 cores in WSL's 8 GB was killed for memory building sd-cli.
+JOBS="${NEMO_JOBS:-$(awk -v n="$(nproc)" '/MemAvailable/ { j = int($2 / 2097152); if (j < 1) j = 1; if (j > n) j = n; print j }' /proc/meminfo)}"
+
 TAG="r26l"
 COMMIT="9f8b6f248e073f03c530efda7c4cc60a7e2ecafc"
 CORE_DIR="/usr/lib/x86_64-linux-gnu/libretro"
@@ -40,7 +44,7 @@ fi
 # Its one submodule (libpicofe) is pinned by the commit above.
 git -C "$SRC" submodule update --init
 
-make -C "$SRC" -f Makefile.libretro platform=unix -j "$(nproc)"
+make -C "$SRC" -f Makefile.libretro platform=unix -j "$JOBS"
 
 lib="$SRC/pcsx_rearmed_libretro.so"
 # A core that does not load is not installed quietly: it must export the

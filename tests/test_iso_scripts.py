@@ -113,6 +113,28 @@ class TestTheNetworkLine(unittest.TestCase):
         self.assertIn("USB tethering", s)
 
 
+class TestItFitsTheStick(unittest.TestCase):
+    """D314: the B.23 squashfs was 4.34 GB with PlatformIO's and pip's download
+    caches in it; the stick is FAT32, which holds no file of 4 GiB."""
+
+    def setUp(self):
+        self.s = read(BUILD)
+
+    def test_the_download_caches_are_left_out(self):
+        tidy = self.s[self.s.index('say "tidied"'):self.s.index('say "the file system, packed"')]
+        self.assertIn('"$ROOT/root/.cache"', tidy)
+        self.assertIn('"$ROOT/opt/nemo/platformio/.cache"', tidy)
+        # Only the cache: the packages it unpacked are the toolchain.
+        self.assertNotRegex(tidy, r'rm -rf[^\n]*platformio/packages')
+
+    def test_a_squashfs_too_big_for_fat32_stops_the_build(self):
+        packed = self.s.index("mksquashfs \"$ROOT\"")
+        check = self.s.index("-ge 4294967296")
+        self.assertLess(packed, check)
+        self.assertLess(check, self.s.index('say "the image"'))
+        self.assertIn("exit 1", self.s[check:check + 200])
+
+
 if __name__ == "__main__":
     unittest.main()
 

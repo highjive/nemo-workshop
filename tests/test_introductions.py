@@ -36,7 +36,7 @@ class TestTheWords(unittest.TestCase):
                          "figures, so what is slow is measured, not guessed.")
         self.assertTrue(I.line(STAFF["computer_lab.rea"]).startswith("This is the Reverse Engineer: REA:"))
         self.assertTrue(I.line(STAFF["computer_lab.designer"]).endswith("Its job is not built yet."))
-        self.assertEqual(I.welcome("workshop"), "Here is the Workshop team: 11 of them.")
+        self.assertEqual(I.welcome("workshop"), "Here is the Workshop team: 12 of them.")
 
     def test_remembered_once_introduced(self):
         s = {}

@@ -82,11 +82,27 @@ def _projects(cfg):
     return out
 
 
+def _has_board(cfg, name: str) -> bool:
+    """D297 (2026-11-22): every project is made with an empty firmware folder, so the
+    Computer Lab and the Test Bench listed the blunderbuss props, which have no board,
+    and the Bench called each "a project with firmware". A project has a board unless
+    its brief says no parts are needed."""
+    from .project import Project
+    try:
+        return not Project(cfg.path("paths.projects") / name).load_brief().no_parts
+    except Exception:                                           # noqa: BLE001
+        return True                     # unreadable: listed, and the Workshop says why
+
+
+def _firmware_written(folder) -> bool:
+    return folder.is_dir() and any(p.is_file() for p in folder.rglob("*"))
+
+
 def _lab(cfg):
     out = []
     for e in _projects(cfg):
         fw = cfg.path("paths.projects") / e.id / "firmware"
-        if not fw.is_dir():
+        if not fw.is_dir() or not _has_board(cfg, e.id):
             continue
         out.append(Entry(e.id, e.id, f"Firmware folder: {fw}",
                          [Action("Build the firmware", ["--project", e.id, "test"]),
@@ -191,20 +207,52 @@ def _listening(cfg):
 def _bench(cfg):
     out = []
     for e in _projects(cfg):
-        if not (cfg.path("paths.projects") / e.id / "firmware").is_dir():
+        if not _has_board(cfg, e.id):
             continue
-        out.append(Entry(e.id, e.id, "A project with firmware to put on its board.",
+        written = _firmware_written(cfg.path("paths.projects") / e.id / "firmware")
+        out.append(Entry(e.id, e.id, "A project with firmware to put on its board." if written
+                         else "Its firmware is not written yet: the Workshop's firmware step writes it.",
                          [Action("Flash it", ["--project", e.id, "bench", "flash"]),
                           Action("Listen to it", ["--project", e.id, "bench", "listen"]),
                           Action("Which ports?", ["bench", "ports"])]))
     return out
 
 
+def _piece_order(stem: str):
+    """piece-1, piece-2 ... piece-10 in number order, then the pins."""
+    import re
+    m = re.fullmatch(r"piece-(\d+)", stem)
+    return (0, int(m[1]), "") if m else (1, 0, stem)
+
+
 def _prints(cfg):
+    """D299 (2026-11-22): a split model's pieces were each their own line, newest first,
+    so the blunderbuss's pieces and pins ran through the list in no order and apart
+    from their model. Each piece now sits under its model, in number order."""
     from . import printshop
-    return [Entry(str(m.stl), f"{m.name} ({m.where})", f"From the {m.where}.\n{m.stl}",
-                  [Action("Slice it", ["print", "slice", m.name])])
-            for m in printshop.models(cfg)]
+    whole, pieces = [], {}
+    for m in printshop.models(cfg):
+        if m.stl.parent.name == "pieces":
+            pieces.setdefault(m.stl.parent.parent.name, []).append(m)
+        else:
+            whole.append(m)
+    out = []
+    for m in whole:
+        mine = sorted(pieces.pop(m.name, []) if m.where == "Art Studio" else [],
+                      key=lambda p: _piece_order(p.stl.stem))
+        said = f", {len(mine)} to print" if mine else ""
+        out.append(Entry(str(m.stl), f"{m.name} ({m.where}{said})",
+                         f"From the {m.where}.\n{m.stl}" + (
+                             "\nSplit to fit the printer: slice each piece below it." if mine else ""),
+                         [Action("Slice it", ["print", "slice", m.name])]))
+        for p in mine:
+            out.append(Entry(str(p.stl), f"    └ {p.stl.stem.replace('-', ' ')}",
+                             f"A piece of {m.name}.\n{p.stl}",
+                             [Action("Slice it", ["print", "slice", p.name])]))
+    for left in pieces.values():                 # a piece whose model has gone: as it was
+        out += [Entry(str(p.stl), f"{p.name} ({p.where})", f"From the {p.where}.\n{p.stl}",
+                      [Action("Slice it", ["print", "slice", p.name])]) for p in left]
+    return out
 
 
 def _films(cfg):

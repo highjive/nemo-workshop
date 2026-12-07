@@ -91,7 +91,12 @@ class TestTheTeam(unittest.TestCase):
         # Since 2026-11-08 the chapter before is named as ALREADY TOLD (its plan
         # line, never its words); a later chapter is still never shown (D168).
         self.assertIn("has already told: Event number 1", second)
-        self.assertNotIn("Event number 3", second)
+        # Since 2026-12-06 the NEXT chapter's first planned sentence is named as where it
+        # begins, to stop short of (chapter drift); no further chapter is ever shown.
+        self.assertEqual(second.count("Event number 3"), 1)
+        self.assertIn("begins: Event number 3 happens to the keeper. End this chapter", second)
+        first = m.written()[0]["user"]
+        self.assertNotIn("Event number 3", first)            # two chapters ahead: never
         self.assertNotIn("a0 a1 a2", second)                 # not chapter 1's own words
         self.assertIn("ends the story", m.written()[2]["user"])      # the last one is told
 
@@ -251,6 +256,24 @@ class TestTheCanon(unittest.TestCase):
             self.assertNotIn("ends the story.", u)
         self.assertNotIn("does not end the story", users[2])
         self.assertNotIn("already told", users[0])
+
+    def test_each_chapter_is_told_where_the_next_begins_but_not_its_words(self):
+        # 2026-12-06: in 3 of 5 sample lighthouse stories chapter 1 already relit the lamp,
+        # chapter 2's event. Told the next chapter's first planned sentence ("Mr." kept
+        # whole), 0 of 8 chapter ends ran on in four real runs with the 4B.
+        f = story("A short story about a keeper")
+        plan = json.dumps({"title": "The Keeper", "chapters": [
+            {"title": "Ill", "summary": "Mr. Grady falls ill in the storm."},
+            {"title": "The Climb", "summary": "Mr. Grady's cat climbs to the lamp. It lights it."},
+            {"title": "Morning", "summary": "The storm passes and Mr. Grady wakes."}]})
+        m = Model([plan], [prose("a"), prose("b"), prose("c")])
+        S.write_story(f, m, say=lambda s: None)
+        users = [a["user"] for a in m.written()]
+        self.assertIn("The next chapter, 'The Climb', begins: Mr. Grady's cat climbs to the "
+                      "lamp. End this chapter before that happens.", users[0])
+        self.assertNotIn("It lights it", users[0])
+        self.assertIn("begins: The storm passes and Mr. Grady wakes.", users[1])
+        self.assertNotIn("The next chapter", users[2])
 
     def test_the_canon_is_kept(self):
         f = story(LIGHTHOUSE)

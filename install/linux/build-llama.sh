@@ -28,6 +28,10 @@
 # variant" line in the log: it lists what was really switched on.
 set -eu
 
+# D313: one compile job per 2 GB free, never more than the cores: a job per core
+# on 12 cores in WSL's 8 GB was killed for memory building sd-cli.
+JOBS="${NEMO_JOBS:-$(awk -v n="$(nproc)" '/MemAvailable/ { j = int($2 / 2097152); if (j < 1) j = 1; if (j > n) j = n; print j }' /proc/meminfo)}"
+
 TAG="b11175"                    # the same build NemoDoc.ps1 pins for Windows
 AVX=OFF
 AVX2=OFF
@@ -58,7 +62,7 @@ cmake -S "$SRC" -B "$SRC/build" \
 # D277: no chat web page. A --depth 1 clone asks Hugging Face for "b1",
 # falls back to "latest", and that no longer matches b11175: the build
 # stopped. Nemo uses the server's API only.
-cmake --build "$SRC/build" --target llama-server -j "$(nproc)"
+cmake --build "$SRC/build" --target llama-server -j "$JOBS"
 
 install -d "$PREFIX/bin"
 install -m 0755 "$SRC/build/bin/llama-server" "$PREFIX/bin/llama-server"

@@ -49,7 +49,10 @@ SYSTEM = [
      "Apache-2.0", "https://platformio.org"),
     ("FreeCAD", "opening 3D models on NemoIso", "the FreeCAD contributors", "LGPL-2.0-or-later",
      "https://www.freecad.org"),
-    ("Vosk", "hearing speech on the laptop", "Alpha Cephei", "Apache-2.0", "https://alphacephei.com/vosk"),
+    ("Parakeet TDT 110M", "hearing speech on the laptop", "NVIDIA", "CC-BY-4.0",
+     "https://huggingface.co/nvidia/parakeet-tdt_ctc-110m"),
+    ("Vosk", "hearing speech where Parakeet is not installed", "Alpha Cephei", "Apache-2.0",
+     "https://alphacephei.com/vosk"),
     ("eSpeak NG", "Nemo's voice on NemoIso", "the eSpeak NG contributors", "GPL-3.0-or-later",
      "https://github.com/espeak-ng/espeak-ng"),
     ("Ghidra", "the Reverse Engineer's decompiler", "the National Security Agency (NSA)",
@@ -159,6 +162,8 @@ def everyone(cfg) -> list[Credit]:
     out += tools()
     out += [Credit(*row, group="Programs on NemoIso and Windows") for row in SYSTEM]
     out += models()
+    from .composer import CREDITS as music
+    out += [Credit(*row, group="Music models") for row in music]
     out += python_packages()
     out += games(cfg.path("paths.storeroom"))
     return out

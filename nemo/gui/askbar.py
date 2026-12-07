@@ -36,7 +36,7 @@ POLL_MS = 150
 KEEP_LINES = 400            # each department keeps the last this many lines
 NEEDS_MODEL = 3             # the CLI's return code when no model answers (cli.py)
 # Commands whose parser takes --json: their "needs_model" event names the mode.
-JSON_COMMANDS = ("run", "story", "draft")
+JSON_COMMANDS = ("run", "story", "draft", "anime")
 
 
 def opens_a_window(argv: list[str]) -> bool:
@@ -83,6 +83,16 @@ class AskBar(tk.Frame):
                              font=app.fonts["small"], state="disabled")
         self.reply.grid(row=1, column=0, columnspan=4, sticky="ew", padx=12, pady=(2, 6))
         self.columnconfigure(1, weight=1)
+        self._fit_reply()
+
+    def _fit_reply(self):
+        """D294 (2026-11-22, every department in turn): the reply area stood empty, four
+        lines high, above every department until something was asked: on a 768-pixel
+        screen that was the room's own list and buttons. It shows only with words in it."""
+        if self.reply.get("1.0", "end-1c").strip():
+            self.reply.grid()
+        else:
+            self.reply.grid_remove()
 
     # ------------------------------------------------------------------ desks
     def desk(self, key: str | None = None) -> Desk | None:
@@ -123,6 +133,7 @@ class AskBar(tk.Frame):
             self.reply.insert("end", "\n".join(d.lines) + "\n")
             self.reply.see("end")
         self.reply.config(state="disabled")
+        self._fit_reply()
         self.stop_btn.config(state="normal" if d and d.job is not None else "disabled")
 
     def focus(self):
@@ -155,6 +166,7 @@ class AskBar(tk.Frame):
             self.reply.delete("1.0", f"{lines - KEEP_LINES}.0")
         self.reply.see("end")
         self.reply.config(state="disabled")
+        self._fit_reply()
 
     def send(self, text: str | None = None):
         """Do what the owner typed, in this department."""

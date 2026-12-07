@@ -18,7 +18,24 @@ import _sandbox; _sandbox.activate()   # D112: before any nemo import
 
 APP = Path(__file__).resolve().parent.parent
 LINUX = APP / "install" / "linux"
-BASH = shutil.which("bash")
+def _bash():
+    """A bash that reads this machine's paths. D317: from PowerShell, PATH's first bash
+    on Windows is WSL's launcher (System32, WindowsApps), which cannot read C:/... and
+    failed five tests; Git's own bash can."""
+    if sys.platform != "win32":
+        return shutil.which("bash")
+    git = shutil.which("git")
+    found = [Path(git).resolve().parent.parent / "bin" / "bash.exe"] if git else []
+    found += [Path(p) for p in (os.environ.get("PATH", "").split(os.pathsep)) if p]
+    for p in found:
+        exe = p if p.name.lower() == "bash.exe" else p / "bash.exe"
+        low = str(exe).lower()
+        if exe.is_file() and "system32" not in low and "windowsapps" not in low:
+            return str(exe)
+    return None
+
+
+BASH = _bash()
 
 PENTIUM = "fpu vme de pse tsc msr pae mce cx8 sse sse2 ssse3 sse4_1 sse4_2 popcnt"
 IVY = PENTIUM + " avx f16c"

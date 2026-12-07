@@ -58,13 +58,13 @@ def _gh(repo: str, tag: str, file: str) -> str:
 
 
 PROGRAMS: dict[str, Program] = {p.key: p for p in (
-    Program("soundcraft", "SoundCraft", "0.20.1", "soundcraft-0.20.1-windows-x64-portable.zip",
-            19876437, "9769223e26f727866b249fc5176caa8b3791a98c7d89e901b78f5f48aff03b82",
-            _gh("storytold/soundcraft", "v0.20.1", "soundcraft-0.20.1-windows-x64-portable.zip"),
+    Program("soundcraft", "SoundCraft", "0.21.0", "soundcraft-0.21.0-windows-x64-portable.zip",
+            27507634, "52d35b6977e48404110b3a70f5b817191543d51906da609e12940d0abd89ae90",
+            _gh("storytold/soundcraft", "v0.21.0", "soundcraft-0.21.0-windows-x64-portable.zip"),
             "soundcraft", "soundcraft.exe", "soundcraft-cli.exe", "MIT OR Apache-2.0"),
-    Program("filmcraft", "FilmCraft", "0.20.1", "filmcraft-0.20.1-windows-x64-portable.zip",
-            113447048, "bfb00e2089df5f13e6f76aab117a4572a8d005d009c5818989688b140a502710",
-            _gh("storytold/filmcraft", "v0.20.1", "filmcraft-0.20.1-windows-x64-portable.zip"),
+    Program("filmcraft", "FilmCraft", "0.21.0", "filmcraft-0.21.0-windows-x64-portable.zip",
+            122916385, "59aa7c7f8e4ad2bb14ce58622b4d22d7ed0142172c5597a6a3f81f6eb20862da",
+            _gh("storytold/filmcraft", "v0.21.0", "filmcraft-0.21.0-windows-x64-portable.zip"),
             "filmcraft", "filmcraft.exe", "filmcraft-cli.exe", "MIT OR Apache-2.0"),
     Program("craft-anything", "Craft Anything", "0.6.1",
             "craft-anything-0.6.1-windows-x64-portable.zip",
@@ -87,10 +87,10 @@ PROGRAMS: dict[str, Program] = {p.key: p for p in (
 # together): (release asset, bytes, GitHub's sha256). Each unpacks to <asset>/bin/<program>.
 LINUX_DIR = Path("/opt/nemo")
 LINUX: dict[str, tuple[str, int, str]] = {
-    "soundcraft": ("soundcraft-0.20.1-linux-x86_64.tar.gz", 21894484,
-                   "caefcf85c4f1138717d592d31ce5be07f2fca616ec36d63fac6760cdefbe28a9"),
-    "filmcraft": ("filmcraft-0.20.1-linux-x86_64.tar.gz", 112162847,
-                  "3e4fea3cb8d473e68f189a0a8792ba46160fab507adab3ab8920073fd41f24fa"),
+    "soundcraft": ("soundcraft-0.21.0-linux-x86_64.tar.gz", 29552527,
+                   "865c004305f8704fc5568b94a28db6f6ce5c2809a0a3ce34a02f62c07fdacf98"),
+    "filmcraft": ("filmcraft-0.21.0-linux-x86_64.tar.gz", 121371233,
+                  "4023f8c864ee2bf9b66319cd5b6e719e66c5f49b892720ae78bf62253af8d39d"),
     "craft-anything": ("craft-anything-0.6.1-linux-x86_64.tar.gz", 70371364,
                        "83ec0730c9117f399122b315c63ed4c3a8d31ac55bddd74cb8b33cd2f76ef704"),
 }

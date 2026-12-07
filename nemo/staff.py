@@ -69,7 +69,8 @@ DEPARTMENTS: dict[str, Department] = {d.key: d for d in (
     Department("gaming", "Gaming",
                "Retro games from the Storeroom, each console's emulator its own employee."),
     Department("music", "Music Room",
-               "Your music, played here or cast to the Chromecast, and your playlists."),
+               "Your music, played here or cast to the Chromecast, your playlists, and new songs "
+               "made here."),
     Department("audio", "Audio",
                "Making and keeping sound: audiobooks read from stories, recordings, "
                "sounds readied for a project's sound board, and the listening shelf."),
@@ -190,6 +191,10 @@ STAFF: dict[str, Employee] = {e.key: e for e in (
        "Lays the design out on a circuit board: places each part's footprint, routes the "
        "copper (Freerouting), has KiCad check it and makes the Gerbers. Only parts whose "
        "footprint and pads are in the library; it names the rest (nemo/pcb.py; owner, 2026-11-04)."),
+    # The Fitter (owner, 2026-11-29: "add the interference check"; nemo/fitcheck.py).
+    _e("workshop", "fitter", "Fitter",
+       "Checks every part against the housing as it will be printed: SolidCraft places each "
+       "part where the layout put it and finds any that cuts into a wall, a rim or another part."),
     _e("workshop", "woodworker", "Woodworker",
        "Told a job and its sizes (flooring, skirting), plans it by code: the area, what "
        "to buy with a waste allowance, the rows and the last one's width, the steps and "
@@ -225,8 +230,12 @@ STAFF: dict[str, Employee] = {e.key: e for e in (
     _e("computer_lab", "rebuilder", "Rebuilder",
        "Opens Craft Anything, which studies a website, app or game you own or may examine "
        "and has your own signed-in coding agent build your version; clean room by default."),
-    _e("computer_lab", "foreman", "Foreman", _FOREMAN, working=False),
-    _e("computer_lab", "timekeeper", "Timekeeper", _TIMEKEEPER, working=False),
+    _e("computer_lab", "foreman", "Foreman",
+       _FOREMAN + " Queues the Lab's firmware tests and ship checks with the rest; "
+       "shares the Library's queue (nemo/foreman.py)."),
+    _e("computer_lab", "timekeeper", "Timekeeper",
+       _TIMEKEEPER + " Times each firmware test and ship check; shares the Library's "
+       "timings (nemo/timekeeper.py)."),
     # The Storeroom (2026-10-21). It asks the model nothing, so it has no
     # Foreman or Timekeeper: there is no model time to order or measure.
     _e("storeroom", "storekeeper", "Storekeeper",
@@ -287,6 +296,10 @@ STAFF: dict[str, Employee] = {e.key: e for e in (
     _e("music", "mastering", "Mastering Engineer",
        "Masters a mix to sound like a reference track you choose (Matchering): its "
        "loudness, tone and width. Nemo never fetches a reference."),
+    # Music made here (owner, 2026-12-06: "build the composer"; nemo/composer.py).
+    _e("music", "composer", "Composer",
+       "Makes a new song from your description, singing your words, words of its own or "
+       "none (ACE-Step 1.5, on this computer); keeps what it chose, so it can make it again."),
     # Audio (owner, 2026-10-21; nemo/audio.py): making sound, where the
     # Music Room plays it.
     _e("audio", "narrator", "Narrator",
@@ -297,7 +310,8 @@ STAFF: dict[str, Employee] = {e.key: e for e in (
        "a recording was silent."),
     _e("audio", "engineer", "Sound Engineer",
        "Readies sounds for a DFPlayer Mini's card: numbered folders and files, an "
-       "index of which number is which, and a check of each file's kind and rate."),
+       "index of which number is which, and a check of each file's kind and rate; "
+       "makes sound effects by code, from a beep to rain (nemo/soundfx.py)."),
     _e("audio", "librarian", "Librarian",
        "Keeps the listening shelf (audiobooks, podcasts, recordings) and the place "
        "reached in each when it was cast."),
@@ -339,6 +353,12 @@ STAFF: dict[str, Employee] = {e.key: e for e in (
        "scene's frames into a video for the videos shelf."),
     _e("film", "finisher", "Finishing Editor",
        "Makes a film's pieces and subtitles into a FilmCraft project to cut by hand."),
+    # The Anime Studio (owner, 2026-11-24: makevoid's Make an Anime, made local;
+    # nemo/anime.py). Code only: the plan is the owner's, checked before anything is made.
+    _e("film", "anime", "Anime Director",
+       "Makes an anime short from a plan you approve: a sheet for each place and character, "
+       "one voice per character, lines that set each shot's length, a keyframe painted from "
+       "its place, a camera move, the score ducked under the voices, and subtitles."),
     # Home (owner's choice of a suggested department, 2026-10-22; nemo/home.py).
     _e("home", "surveyor", "Surveyor",
        "Lists the devices on your network from what they announce and the address list "

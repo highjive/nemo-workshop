@@ -261,5 +261,31 @@ class TestEachDepartmentItsOwnDesk(unittest.TestCase):
         self.assertEqual(calls, ["story", "mode", "story"])
 
 
+class TestASoftwareAppIsSaidPlainly(unittest.TestCase):
+    """D291 (2026-11-22, Nemo first): a self-hosted video call and multi-streaming app proposal
+    went Home -> the Theatre ("video"), which did not understand it; the Film Studio and
+    Communications pointed it back to the Theatre; the Game Studio would have built it as a
+    game and the Workshop drafted a hardware brief."""
+
+    PROPOSAL = ("For the self-hosted call video app and multi streaming app that is similar to "
+                "Streamyard I would require: multi-stream to at least 3 destinations, custom "
+                "logos and overlays, up to 8 on-screen participants and 25 audio only, records "
+                "locally, cameras capped at 720p/1080p, and a webinar mode to stream films.")
+
+    def test_every_department_says_the_same_plain_thing(self):
+        for key in ("theatre", "film", "comms", "studio", "workshop", "computer_lab"):
+            r = asks.answer(key, self.PROPOSAL, {})
+            self.assertEqual(r.kind, asks.SAY, key)
+            self.assertIn("software app", r.say, key)
+            self.assertNotIn("sounds like work for", r.say, key)
+
+    def test_ordinary_asks_are_not_taken_for_one(self):
+        self.assertEqual(asks.answer("theatre", "play the webinar recording", {}).kind, asks.RUN)
+        self.assertEqual(asks.answer("workshop", "an ESP32 plant monitor that sends alerts to "
+                                                 "a phone app", {}).kind, asks.DESIGN)
+        self.assertEqual(asks.answer("studio", "a platformer where a fox collects berries",
+                                     {}).argv[:2], ["studio", "new"])
+
+
 if __name__ == "__main__":
     unittest.main()

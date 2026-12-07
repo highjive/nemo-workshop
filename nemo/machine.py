@@ -29,16 +29,21 @@ CHOICES = ("auto", LAPTOP, DESKTOP)
 # memory than this cannot hold it, so it is not a desktop.
 DESKTOP_MIN_VRAM_MIB = 7000
 
-# llama.cpp's CUDA build of the release NemoDoc pins for the CPU (b11175),
-# and the CUDA runtime it needs. Hashes are GitHub's own for each asset
-# (fetched 2026-11-04); NemoDoc.ps1 carries the same list and a test holds
-# the two together.
-CUDA_BUILD = "b11175"
+# llama.cpp's CUDA build, and the CUDA runtime it needs. Hashes are GitHub's
+# own for each asset; NemoDoc.ps1 carries the same list and a test holds the
+# two together. The CPU engine stays on CPU_BUILD.
+# Moved on from b11175/cuda-13.4 on 2026-11-24 (owner: "make the change"),
+# measured on the RTX 3050 with gemma4-e4b: prompts read 3279 tokens/s against
+# 1936 (+69 %), written 53.5 against 54.0; `nemo eval` in game mode 43/48 on
+# both, SHIP. The same build on the CPU (SSE4.2 only, as on the AH531) was no
+# faster and scored 43/48 against 44: DON'T SHIP, so the CPU pin stays.
+CPU_BUILD = "b11175"
+CUDA_BUILD = "b12671"
 CUDA_ENGINE = (
-    ("llama-b11175-bin-win-cuda-13.4-x64.zip", 150242012,
-     "d4eb4db7bd9227f5b9be1e6abd9fb0416b0e87280a14c7fbea352779ac585684"),
-    ("cudart-llama-bin-win-cuda-13.4-x64.zip", 423535356,
-     "738f8c251ac22b70c3ae6f83a10cf222725df0395246a2cf58f32bdb85fbe668"),
+    ("llama-b12671-bin-win-cuda-13.5-x64.zip", 225811428,
+     "ef422e8e6e0c0f59158921ec818e45a17238ca6d6afa6c3c60a801f0a7409f1a"),
+    ("cudart-llama-bin-win-cuda-13.5-x64.zip", 426314199,
+     "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba"),
 )
 CUDA_HOME_WIN = r"C:\Nemo\engine-cuda"
 

@@ -6,8 +6,8 @@
 #
 #   build-sd.sh [PREFIX]      installs PREFIX/artist/sd/sd-cli (/opt/nemo)
 #
-# The same commit as the Windows zip (sd-master-3f8527a-bin-win-cpu-x64.zip,
-# release master-929-3f8527a), and nemo/artist.py's ENGINE_COMMIT; a test
+# The same commit as the Windows zip (sd-master-825c96f-bin-win-cpu-x64.zip,
+# release master-1202-825c96f), and nemo/artist.py's ENGINE_COMMIT; a test
 # holds the three together. The tag is checked against the full commit
 # after the clone, so a tag moved upstream stops the build.
 #
@@ -18,8 +18,12 @@
 # with them the submodules they need: only ggml is fetched.
 set -eu
 
-TAG="master-929-3f8527a"
-COMMIT="3f8527a46c54ecf4cb4ed6003da8e8982283c73c"
+# D313: one compile job per 2 GB free, never more than the cores: a job per core
+# on 12 cores in WSL's 8 GB was killed for memory building sd-cli.
+JOBS="${NEMO_JOBS:-$(awk -v n="$(nproc)" '/MemAvailable/ { j = int($2 / 2097152); if (j < 1) j = 1; if (j > n) j = n; print j }' /proc/meminfo)}"
+
+TAG="master-1202-825c96f"
+COMMIT="825c96f06ddbe1611a128b9365cac15383deb20c"
 PREFIX="/opt/nemo"
 for arg in "$@"; do
     case "$arg" in
@@ -46,7 +50,7 @@ cmake -S "$SRC" -B "$SRC/build" \
     -DGGML_SSE42=ON \
     -DGGML_AVX=OFF -DGGML_AVX_VNNI=OFF \
     -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_BMI2=OFF -DGGML_AVX512=OFF
-cmake --build "$SRC/build" --target sd-cli -j "$(nproc)"
+cmake --build "$SRC/build" --target sd-cli -j "$JOBS"
 
 install -d "$PREFIX/artist/sd"
 install -m 0755 "$SRC/build/bin/sd-cli" "$PREFIX/artist/sd/sd-cli"

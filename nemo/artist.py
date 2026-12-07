@@ -41,15 +41,15 @@ RAM_MB = 2900
 # models: file name here, url, sha256 and size in bytes. Hashes and sizes are
 # of the files fetched on 2026-10-20 and used for the 680 s cover above, and
 # agree with what Hugging Face lists for them.
-ENGINE_TAG = "master-929-3f8527a"
-ENGINE_COMMIT = "3f8527a46c54ecf4cb4ed6003da8e8982283c73c"
+ENGINE_TAG = "master-1202-825c96f"
+ENGINE_COMMIT = "825c96f06ddbe1611a128b9365cac15383deb20c"
 # Windows only: the release's CPU build, sd-cli.exe with a ggml-cpu-*.dll per
 # CPU generation (sse42 on the B960). There is no Linux CPU build in the
 # release; NemoIso builds sd-cli from ENGINE_COMMIT (install/linux/build-sd.sh).
-ENGINE_ZIP = ("sd-master-3f8527a-bin-win-cpu-x64.zip",
+ENGINE_ZIP = ("sd-master-825c96f-bin-win-cpu-x64.zip",
               "https://github.com/leejet/stable-diffusion.cpp/releases/download/"
-              "master-929-3f8527a/sd-master-3f8527a-bin-win-cpu-x64.zip",
-              "5e7caca2080321b25a12c1fa4175cb7d953f2b182309f8f73bfc9c725231d26c", 17486440)
+              "master-1202-825c96f/sd-master-825c96f-bin-win-cpu-x64.zip",
+              "999c719c181b11be4297de52a4ebd53b4d551ee60e3c0e50e860c4f5cd37abbd", 20481330)
 SOURCES = {
     "sd_turbo-f16-q8_0.gguf": (
         "https://huggingface.co/Green-Sky/SD-Turbo-GGUF/resolve/main/sd_turbo-f16-q8_0.gguf",
@@ -68,8 +68,8 @@ STYLE = "storybook cover illustration, painterly, warm light, rich detail"
 # about 11 minutes for a 512 square), peaking at 5,028 MiB on the card and
 # 619 MB of RAM. So the language model must be off (design holds 7,000).
 SD_CUDA = (
-    ("sd-master-3f8527a-bin-win-cuda12-x64.zip", 337915440,
-     "217d6dead9abd3f827fc338268555cc179234e7e6330ef21ecb1c985e19d2dc7"),
+    ("sd-master-825c96f-bin-win-cuda12-x64.zip", 429643071,
+     "082c34c77d091c05c8d4009dda274efb934690a25be624e7d5e8fcf034d65bd1"),
     ("cudart-sd-bin-win-cu12-x64.zip", 563452046,
      "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d"),
 )
@@ -287,9 +287,12 @@ def paint(out: Path, prompt: str, cfg=None, seed: int = 7, say=print,
                      stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                      cwd=str(t.engine.parent))
         for line in proc.stdout:
-            if re.search(r"(get_learned_condition|sampling|decode_first_stage|generate_image) "
-                         r"completed", line):
-                say("Artist: " + line.split(" - ", 1)[-1].strip())
+            # master-1202 renamed them (sample, vae_decode) and ends a line
+            # with " --- file.cpp:N"; master-929's were "[INFO] file - text".
+            if re.search(r"(get_learned_condition|sampling|sample|decode_first_stage|"
+                         r"vae_decode|generate_image) completed", line):
+                said = line.split(" --- ", 1)[0].split(" - ", 1)[-1]
+                say("Artist: " + re.sub(r"^\[\w+\]\s*", "", said).strip())
         rc = proc.wait()
     finally:
         if init is not None:

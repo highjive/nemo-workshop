@@ -129,8 +129,51 @@ class TestTheRoster(unittest.TestCase):
             self.assertTrue(staff.STAFF[key].working, key)
             self.assertTrue(toolkit.NEEDS[key], key)
         self.assertTrue(staff.STAFF["computer_lab.writer"].working)    # 2026-10-22
-        for key in ("computer_lab.designer", "computer_lab.foreman", "computer_lab.timekeeper"):
-            self.assertFalse(staff.STAFF[key].working, key)
+        self.assertFalse(staff.STAFF["computer_lab.designer"].working)
+        # Built 2026-12-06 ("look at improving their skills").
+        for key in ("computer_lab.foreman", "computer_lab.timekeeper"):
+            self.assertTrue(staff.STAFF[key].working, key)
+            self.assertNotIn("not built", " ".join(n.name for n in toolkit.NEEDS[key]), key)
+
+
+class TestTheLabsForemanAndTimekeeper(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory()
+        self._env = mock.patch.dict(os.environ, _sandbox.home_env(self.t.name))
+        self._env.start()
+
+    def tearDown(self):
+        self._env.stop()
+        self.t.cleanup()
+
+    def test_its_jobs_are_the_labs_and_need_no_model_of_their_own(self):
+        from nemo import foreman
+        t, e = foreman.test_job("lamp"), foreman.eval_job("design")
+        self.assertEqual((foreman.department(t), foreman.department(e)),
+                         ("computer_lab", "computer_lab"))
+        self.assertEqual(t.argv, ["--project", "lamp", "test"])
+        self.assertEqual(e.argv, ["eval", "--base", "talk", "--candidate", "design"])
+
+    def test_after_a_ship_check_no_model_is_loaded(self):
+        # It loads both its modes and stops them: a design job after it loads design again.
+        from nemo import foreman
+        q = [foreman.step_job("lamp", "electrical"), foreman.eval_job("design"),
+             foreman.step_job("lamp", "wiring")]
+        self.assertEqual(foreman.loads(q), 2)                      # as queued
+        o = foreman.order(q)
+        self.assertEqual(o[0].kind, "eval")                         # so it goes first
+        self.assertEqual(foreman.loads(o), 1)
+        self.assertEqual(foreman.order(q, loaded="design")[-1].kind, "eval")
+
+    def test_a_firmware_test_is_timed(self):
+        from nemo import cli, timekeeper
+        from nemo.config import Config
+        cfg = Config.load(Path("/nonexistent"))
+        with mock.patch.object(cli, "_project", return_value=None),              mock.patch.object(tester, "test", return_value=[Result("build", FAIL, "it broke")]),              mock.patch("builtins.print"):
+            rc = cli.cmd_test(mock.Mock(project="lamp"), cfg)
+        self.assertEqual(rc, 1)
+        jt = timekeeper.job_times("computer_lab")
+        self.assertEqual([(j.what, j.failed) for j in jt], [("firmware test", 1)])
 
 
 @unittest.skipUnless(_sandbox.has_display(), "no display")

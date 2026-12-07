@@ -251,9 +251,12 @@ def start(cfg: Config, name: str, force: bool = False) -> tuple[bool, str]:
         #   --load-mode none  read the file in rather than map it: mapped,
         #            the 8B held 4.9 GB of RAM it never used (779 MB without).
         args += ["-ngl", "99", "--load-mode", "none"]
+    kv = kv_type(cfg, spec)
+    if kv != "f16":
+        args += ["-ctk", kv, "-ctv", kv, "-fa", "on"]
     slots = stick = None
     if cfg.get("engine.prompt_cache", True):
-        slots = slotcache.folder_for(STATE.parent, gguf, spec.get("ctx", 4096))
+        slots = slotcache.folder_for(STATE.parent, gguf, spec.get("ctx", 4096), kv)
         if slotcache.in_ram(slots.parent.parent):
             # A live stick keeps the files in NemoData (slotcache.STICK_SLOTS);
             # this folder only stages them. Anywhere else in RAM: no cache.
@@ -272,9 +275,10 @@ def start(cfg: Config, name: str, force: bool = False) -> tuple[bool, str]:
         text = (helptext.stdout or "") + (helptext.stderr or "")
         unknown = [a for a in args if a.startswith("-") and a not in text]
         if text.strip() and unknown:
+            from .machine import CPU_BUILD, CUDA_BUILD
             return False, (f"this llama-server does not accept {', '.join(unknown)}. "
                            "It is probably a different version from the one "
-                           "NemoDoc pins (b11175).")
+                           f"NemoDoc pins ({CUDA_BUILD if gpu else CPU_BUILD}).")
     except (OSError, subprocess.SubprocessError):
         pass          # the launch below reports the real problem
     cmd = [binary] + args
@@ -317,6 +321,25 @@ def start(cfg: Config, name: str, force: bool = False) -> tuple[bool, str]:
 
 
 READY_TIMEOUT_S = 180
+
+# engine.kv_cache: what the KV cache is kept in. q8_0 is about half of f16.
+# Measured 2026-11-24 (b11175, SSE4.2 only as on the AH531, qwen3-1.7b, two
+# threads; "auto" already turns flash attention on there): talk at ctx 8192
+# held 2066 MB with f16 and 1636 MB with q8_0, and wrote 4.84 tokens/s
+# against 3.41 with 2048 tokens already in the context (read 6.07 against
+# 6.97); at the start of a context the same. Anything else is refused by
+# kv_type() and f16 used: a typo must not stop a model loading.
+# Nemo's eval (48 tasks, same day) judged it per mode: design (qwen3-4b) 44
+# against 42, SHIP; talk (qwen3-1.7b) 43 against 44, DON'T SHIP (one runtime
+# answer cut off at 256 tokens). So a mode may name its own ("kv_cache" in
+# its spec), which wins over engine.kv_cache.
+KV_TYPES = ("f16", "q8_0")
+
+
+def kv_type(cfg, spec: dict | None = None) -> str:
+    raw = (spec or {}).get("kv_cache") or cfg.get("engine.kv_cache", "f16") or "f16"
+    raw = str(raw).strip().lower()
+    return raw if raw in KV_TYPES else "f16"
 
 # How long a start waits for a stopped server's memory to come back, and
 # how recently a stop must have been for a start to wait at all.

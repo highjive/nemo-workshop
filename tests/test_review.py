@@ -47,7 +47,7 @@ class TestTheStaff(unittest.TestCase):
         self.assertEqual([e.title for e in staff.team("workshop")],
                          ["Researcher", "Writer", "Designer", "Inspector", "Clerk",
                           "Datasheet Reader", "Second Opinion", "PCB Designer",
-                          "Woodworker", "Foreman", "Timekeeper"])
+                          "Fitter", "Woodworker", "Foreman", "Timekeeper"])
 
     def test_every_step_has_one_owner(self):
         from nemo.project import STAGES

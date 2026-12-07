@@ -50,7 +50,7 @@ def has_display() -> bool:
     """
     if sys.platform.startswith("win"):
         try:
-            import tkinter                                   # noqa: F401
+            __import__("tkinter")                            # can it load here at all?
         except ImportError:
             return False
         return os.environ.get("NEMO_TEST_NO_DISPLAY") != "1"
@@ -79,8 +79,17 @@ def activate() -> Path:
         # Nor does the enclosure step draw with whatever CADCraft this
         # machine has (nemo/drawings.py); its own tests turn it on.
         os.environ["NEMO_CADCRAFT"] = "off"
+        # Nor check enclosures with this machine's SolidCraft (nemo/fitcheck.py).
+        os.environ["NEMO_SOLIDCRAFT"] = "off"
+        # Nor speak with Nemo's own neural voice (nemo/neural_voice.py); its tests turn it on.
+        os.environ["NEMO_NEURAL_VOICE"] = "off"
+        # Nor hear with this machine's Parakeet (nemo/speech.py); its tests turn it on.
+        os.environ["NEMO_PARAKEET"] = "off"
         # Nor bind stories as books with this machine's WordCraft (nemo/books.py).
         os.environ["NEMO_WORDCRAFT"] = "off"
+        # Nor cut figures out with this machine's isnet-anime (nemo/cutout.py); the
+        # Anime Studio's placing tests turn it on or stand in for it.
+        os.environ["NEMO_CUTOUT"] = "off"
         # Nor does the Archivist reuse one test's answers in another
         # (nemo/archivist.py); its own tests turn it on.
         os.environ["NEMO_ARCHIVE"] = "off"

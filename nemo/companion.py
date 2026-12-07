@@ -100,18 +100,47 @@ def by_code(text: str, history=None, now=None) -> str | None:
     return None
 
 
-def reply(router, text: str, history: list[tuple[str, str]] | None = None) -> str:
-    """Nemo's answer in its own words, or what it can say without the model."""
+def no_model(exc: BaseException) -> bool:
+    """Nothing answered at the model's address: no model is loaded at all."""
+    reason = getattr(exc, "reason", None)
+    return isinstance(exc, ConnectionRefusedError) or isinstance(reason, ConnectionRefusedError)
+
+
+def reply(router, text: str, history: list[tuple[str, str]] | None = None,
+          load=None) -> str:
+    """Nemo's answer in its own words, or what it can say without the model.
+
+    D292 (owner's screenshot, 2026-11-22): talked to with no model loaded, Nemo
+    showed the raw "<urlopen error [WinError 10061] ...>" and asked him whether the
+    talk model was loaded. He has already asked by talking, as in a department's
+    box (D279), so `load` (a callable -> (ok, words)) loads it and Nemo asks once
+    more. Without one, or when it will not load, he is told plainly why."""
     said = by_code(text, history)
     if said:
         return said
     past = "".join(f"They said: {u}\nYou said: {n}\n" for u, n in (history or [])[-HISTORY:])
+
+    def ask():
+        return router.ask(TASK, SYSTEM, past + f"They say: {text}\nYou say:",
+                          temperature=0.5, max_tokens=120).text.strip()
     try:
-        out = router.ask(TASK, SYSTEM, past + f"They say: {text}\nYou say:", temperature=0.5,
-                         max_tokens=120).text.strip()
+        out = ask()
     except Exception as exc:                                    # noqa: BLE001
-        return (f"I'm here, but I can't answer in my own words just now ({exc}). "
-                "Is the talk model loaded?")
+        if not no_model(exc):
+            return (f"I'm here, but I can't answer in my own words just now ({exc}).")
+        if load is None:
+            return ("I'm here, but no talk model is loaded, so I can't answer in my own "
+                    "words. Load one with: nemo mode talk")
+        try:
+            ok, why = load()
+        except Exception as err:                                # noqa: BLE001
+            ok, why = False, str(err)
+        if not ok:
+            return (f"I'm here, but I couldn't load the talk model: {why}")
+        try:
+            out = ask()
+        except Exception as err:                                # noqa: BLE001
+            return (f"I'm here; the talk model loaded but did not answer ({err}).")
     if _PROMISE.search(out):
         return REMEMBER           # a promise it cannot keep is not passed on
     return out or "I'm listening."
@@ -121,7 +150,9 @@ def suggestion(key: str, words: list[str], names: dict[str, str]) -> str:
     """Code's line offering a department; nothing switches until he says."""
     if not words:
         return ""
-    return (f"The {names[key]} could help with that. Say “{names[key]}”, or press "
+    from .asks import called          # D295: "Gaming could help", not "The Gaming"
+    here = called(key)
+    return (f"{here[:1].upper()}{here[1:]} could help with that. Say “{names[key]}”, or press "
             f"its card, to go there.")
 
 

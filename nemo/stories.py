@@ -422,6 +422,15 @@ def write_story(folder: Path, router, say=print, words: int = WORDS) -> bool:
             # The request tells the whole plot, and a first chapter told it all.
             base += ("\n\nThis chapter does not end the story: stop where this chapter's "
                      "line stops. What happens after it is for later chapters.")
+            # Chapter drift (2026-12-06): in 3 of 5 sample lighthouse stories chapter 1
+            # already relit the lamp, chapter 2's event. Told where the next one begins,
+            # it can stop short of it: the first sentence of its plan, never its words.
+            from .filmstudio import sentences         # "Mr. Thompson" stays one sentence
+            following = outline.chapters[i]
+            opens = (sentences(following.get("summary", "")) or [""])[0]
+            if opens:
+                base += (f" The next chapter, '{following['title']}', begins: {opens} "
+                         "End this chapter before that happens.")
         faults, back, text = [], [], ""
         from . import timekeeper
         clock = timekeeper.Timer("library", "story chapter").__enter__()
@@ -492,16 +501,45 @@ def writer_pass(text: str, title: str = "", people=()) -> tuple[str, list[str], 
     # "Clockmaker" made "the clockmaker" a misspelling (2026-11-08).
     own = re.findall(r"[A-Za-z]{2,}", title)
     own += [x.lower() for x in own]
+    text, early = capitals(text)
     lints = writer.check(text, own)
     if not lints:
-        return text, [], []
+        return text, early, []
     for l in lints:
         if l.kind == "Spelling" and l.matched in named:
             l.suggestions = [f"Replace with: \u201c{named[l.matched]}\u201d"]
     text, fixed = writer.fix_text(text, lints, keep=keep)
     rest = writer.check(text, own) or []
     left = [l for l in rest if not (l.kind == "Spelling" and l.matched[:1].isupper())]
-    return text, fixed, left
+    return text, early + fixed, left
+
+
+TITLES = ("mr", "mrs", "ms", "dr", "st")
+_TITLE = re.compile(r"\b(" + "|".join(TITLES) + r")\.(?=\s+[A-Za-z])")
+_START = re.compile(r"(^|[.!?][\"'”’)]?\s+[\"'“‘(]?)([a-z])", re.M)
+
+
+def capitals(text: str) -> tuple[str, list[str]]:
+    """D312 (2026-12-06): the 4B wrote "mr. thompson" and sentences beginning in lower
+    case ("too soon. he caught"), and Harper caught only some: the Editor sent a chapter
+    back for 'mr' and kept another with "mr. Thompson" and "he caught". A title before a
+    name gets its capital, and so does a sentence's first letter, but never after a title
+    ("Mr. smith" is a name the Writer's pass gives its capital by the story's names)."""
+    fixed: list[str] = []
+
+    def title(m):
+        fixed.append(f"{m.group(1)}. -> {m.group(1).capitalize()}.")
+        return m.group(1).capitalize() + "."
+    text = _TITLE.sub(title, text)
+
+    def start(m):
+        before = text[:m.start(2)].rstrip("\"'“‘( ").rstrip().rstrip("\"'”’)")
+        if re.search(r"\b(?:" + "|".join(TITLES) + r")\.$", before, re.I):
+            return m.group(0)
+        word = re.match(r"[a-z']+", text[m.start(2):]).group(0)
+        fixed.append(f"{word} -> {word.capitalize()}")
+        return m.group(1) + m.group(2).upper()
+    return _START.sub(start, text), fixed
 
 
 def language_faults(left: list, words: int) -> list[str]:

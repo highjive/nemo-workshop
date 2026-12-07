@@ -189,7 +189,10 @@ class TestFetchModels(unittest.TestCase):
         self.s = read("fetch-models.sh")
 
     def rows(self):
-        return re.findall(r'"([\w.\-]+)\|(https://[^|"]+)\|([0-9a-f]{64})\|(\d+)"', self.s)
+        # The Artist's list only: the Composer's (MUSIC=) is held by test_composer.
+        own = self.s[self.s.index('ARTIST="$(cat'):]
+        own = own[:own.index("\nEOF\n")]
+        return re.findall(r'"([\w.\-]+)\|(https://[^|"]+)\|([0-9a-f]{64})\|(\d+)"', own)
 
     def test_its_copy_agrees_with_the_list(self):
         self.assertEqual({f: (u, h, int(b)) for f, u, h, b in self.rows()}, artist.SOURCES)

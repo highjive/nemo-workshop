@@ -164,6 +164,17 @@ def display_name(folder: str, cfg: Config | None = None) -> str:
         return folder
 
 
+def display_names(folders: list[str], cfg: Config | None = None) -> list[str]:
+    """Each project's own name, with its folder where two or more share that name.
+
+    D296 (2026-11-22): the Workshop listed "rfid-music-player" three times and
+    "small-robot-car" three times (the briefs' names; the folders differ), so the
+    projects could not be told apart; the departments' own lists showed folders."""
+    names = [display_name(f, cfg) for f in folders]
+    seen = {n: names.count(n) for n in names}
+    return [n if seen[n] == 1 or n == f else f"{n} ({f})" for n, f in zip(names, folders)]
+
+
 def validate_name(name: str) -> str | None:
     """None if the name is usable, otherwise what is wrong with it."""
     name = name.strip()

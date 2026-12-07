@@ -1,10 +1,12 @@
 """Speaking to Nemo instead of typing (owner's redesign, 2026-10-17).
 
-Offline: Vosk and its small English model (vosk-model-small-en-us-0.15,
-about 68 MB unpacked). Measured on the AH531, no AVX, under Windows with a
-synthetic voice: model loaded in 1 s, 4.7 s of speech recognised in 2.4 s,
-every word right. A real voice through the laptop's own microphone has not
-been measured, and will do worse.
+Offline. Whisper on the desktop's GPU; elsewhere Parakeet TDT 110M through
+sherpa-onnx (2026-12-07, below), listening for the parts library's words; Vosk
+(vosk-model-small-en-us-0.15) where Parakeet is not installed. Every engine's
+words then go through spoken.tidy: "ESP thirty two C three" -> ESP32-C3.
+Vosk measured on the AH531, no AVX, under Windows with a synthetic voice:
+model loaded in 1 s, 4.7 s of speech recognised in 2.4 s. A real voice through
+the laptop's own microphone has not been measured with any of them.
 
 Nothing is sent anywhere, and nothing is acted on: the words go into the
 prompt box for the owner to read and Send.
@@ -36,6 +38,8 @@ def model_dirs() -> list[Path]:
            Path(r"C:\Nemo\models\speech") / MODEL_NAME]
     # The Windows disk NemoIso reads models from (nemodoc, read-only).
     out += sorted(Path("/mnt/nemo-windows").glob(f"*/Nemo/models/speech/{MODEL_NAME}"))
+    # NemoDoc's own (<prefix>\models\speech; the venv is <prefix>\venv).
+    out.append(Path(sys.executable).resolve().parent.parent.parent / "models" / "speech" / MODEL_NAME)
     return out
 
 
@@ -79,9 +83,43 @@ def whisper() -> tuple[Path, Path] | None:
     return (exe, model) if exe and model else None
 
 
+# Parakeet (owner 2026-12-07: "do both", from OpenWhisper, which ships it): NVIDIA's
+# Parakeet TDT 110M (CC-BY-4.0) as sherpa-onnx's int8 transducer, run by the
+# sherpa-onnx Nemo's voice already pins. Trial on the desktop, 2 threads, 40 requests
+# in four synthetic voices (Kokoro George, Kitten, Hazel, Zira), 92 terms Nemo acts on:
+#   Vosk 42/92 (55 % of words wrong), 0.19 s a second of speech
+#   Parakeet 53/92 as heard, 87/92 with spoken.tidy, 90/92 with the library's words
+#   listened for (hotwords, score 1.5; at 3.0 it fell to 82), 0.025 s a second
+#   Whisper (GPU) 74/92 as heard, 90/92 with spoken.tidy, 0.22 s a second
+# Under QEMU as a Sandy Bridge without AVX it heard the same words. ITS SPEED ON THE
+# AH531 IS NOT MEASURED, nor a real voice through a real microphone.
+PARAKEET = "sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8"
+PARAKEET_SOURCE = (PARAKEET + ".tar.bz2", 108035095,
+                   "f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b")
+PARAKEET_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{file}"
+HOTWORD_SCORE = 1.5
+THREADS = 2              # the AH531 has two; a recording is seconds long
+
+
+def parakeet() -> Path | None:
+    """The unpacked Parakeet model, where NemoDoc / build-iso put it, or None.
+    Off with NEMO_PARAKEET=off (the test sandbox) or without sherpa-onnx."""
+    if os.environ.get("NEMO_PARAKEET", "").lower() == "off":
+        return None
+    import importlib.util
+    if importlib.util.find_spec("sherpa_onnx") is None:
+        return None
+    for base in model_dirs():
+        d = base.parent / PARAKEET
+        if all((d / f).is_file() for f in ("encoder.int8.onnx", "decoder.int8.onnx",
+                                            "joiner.int8.onnx", "tokens.txt")):
+            return d
+    return None
+
+
 def available() -> tuple[bool, str]:
     """(True, '') when the Speak button can work, else why not."""
-    if whisper() is not None:
+    if whisper() is not None or parakeet() is not None:
         return True, ""
     try:
         import vosk  # noqa: F401
@@ -262,11 +300,88 @@ def _mci(command: str) -> None:
 
 # ------------------------------------------------------------ recognising
 _MODEL = None
+_PARAKEET = None          # (model folder, word list, recogniser)
+
+
+def _knowledge() -> tuple[object, str]:
+    """(the parts library, the printer's name) for the word list and tidy();
+    (None, '') where they cannot be read: then only the buses are known."""
+    try:
+        from .config import Config
+        from .parts import PartsLibrary
+        cfg = Config.load()
+        extra = cfg.get("paths.parts")         # as cli._library reads it
+        try:
+            lib = PartsLibrary.load(*([Path(extra).expanduser()] if extra else []))
+        except Exception:  # noqa: BLE001 - the owner's own parts unreadable: the bundled ones
+            lib = PartsLibrary.load()
+        return lib, str(cfg.get("hardware.printer", "") or "")
+    except Exception:  # noqa: BLE001 - hearing must not fail for want of the library
+        return None, ""
+
+
+def bpe_vocab(model: Path, into: Path) -> Path:
+    """The BPE vocabulary sherpa-onnx needs to read hotwords, from the model's own
+    tokens.txt (pieces in merge order: an earlier piece scores higher). The model
+    folder may be read-only (NemoIso), so it is written into `into`."""
+    out = into / f"{model.name}.bpe.vocab"
+    lines = []
+    for line in (model / "tokens.txt").read_text(encoding="utf-8").splitlines():
+        piece, _, n = line.rpartition(" ")
+        if piece and not piece.startswith("<"):
+            lines.append(f"{piece}\t{-int(n)}\n")
+    text = "".join(lines)
+    if not out.is_file() or out.read_text(encoding="utf-8") != text:
+        out.write_text(text, encoding="utf-8")
+    return out
+
+
+def _parakeet_recogniser(model: Path, words: list[str]):
+    import sherpa_onnx as so
+    kw = dict(encoder=str(model / "encoder.int8.onnx"), decoder=str(model / "decoder.int8.onnx"),
+              joiner=str(model / "joiner.int8.onnx"), tokens=str(model / "tokens.txt"),
+              num_threads=THREADS, model_type="nemo_transducer")
+    if words:
+        home = Path(os.environ.get("NEMO_HOME", Path.home() / ".nemo")) / "speech"
+        home.mkdir(parents=True, exist_ok=True)
+        hot = home / "listen-for.txt"
+        hot.write_text("\n".join(words) + "\n", encoding="utf-8")
+        kw.update(decoding_method="modified_beam_search", hotwords_file=str(hot),
+                  hotwords_score=HOTWORD_SCORE, modeling_unit="bpe",
+                  bpe_vocab=str(bpe_vocab(model, home)))
+    return so.OfflineRecognizer.from_transducer(**kw)
+
+
+def _hear_parakeet(model: Path, wav_path: Path, words: list[str]) -> str:
+    global _PARAKEET
+    if _PARAKEET is None or _PARAKEET[:2] != (model, words):
+        _PARAKEET = (model, words, _parakeet_recogniser(model, words))
+    with wave.open(str(wav_path), "rb") as w:
+        if w.getnchannels() != 1 or w.getsampwidth() != 2:
+            raise ValueError("the recording is not 16-bit mono")
+        rate = w.getframerate()
+        import array
+        a = array.array("h", w.readframes(w.getnframes()))
+    if sys.byteorder != "little":
+        a.byteswap()
+    rec = _PARAKEET[2]
+    s = rec.create_stream()
+    s.accept_waveform(rate, [x / 32768 for x in a])
+    rec.decode_stream(s)
+    return " ".join(s.result.text.split())
 
 
 def transcribe(wav_path: Path) -> str:
-    """The words in a 16 kHz mono WAV, or '' if none were heard: Whisper on
-    the desktop where it is installed, else Vosk."""
+    """The words in a 16 kHz mono WAV, or '' if none were heard: Whisper on the
+    desktop where it is installed, else Parakeet, else Vosk; then part numbers
+    and units written as the library writes them (spoken.tidy)."""
+    from . import spoken
+    lib, printer = _knowledge()
+    heard = _transcribe(wav_path, lib, printer)
+    return spoken.tidy(heard, spoken.known_codes(lib, printer), printer) if heard else heard
+
+
+def _transcribe(wav_path: Path, lib, printer: str) -> str:
     global _MODEL
     w = whisper()
     if w is not None:
@@ -277,6 +392,10 @@ def transcribe(wav_path: Path) -> str:
         heard = " ".join((p.stdout or "").split())
         # Whisper writes "[BLANK_AUDIO]" (or similar) for silence: that is nothing heard.
         return "" if re.fullmatch(r"\[[A-Z_ ]+\]|\([^)]*\)", heard) else heard
+    model = parakeet()
+    if model is not None:
+        from .spoken import listen_for
+        return _hear_parakeet(model, wav_path, listen_for(lib, printer))
     from vosk import KaldiRecognizer, Model, SetLogLevel
     SetLogLevel(-1)
     if _MODEL is None:

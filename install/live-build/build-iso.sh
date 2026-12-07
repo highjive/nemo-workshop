@@ -20,7 +20,7 @@
 # from the Windows disk or fetches it (see "the Artist" below).
 #
 #   sudo ./build-iso.sh [--minimal] [--no-llama] [--no-tools] [--no-artist]
-#                       [--no-ps1] [--work DIR] [--out FILE]
+#                       [--no-ps1] [--no-music] [--work DIR] [--out FILE]
 #
 #   --minimal   no desktop, no llama.cpp, no tools: a console image, to
 #               prove the boot chain in minutes rather than hours
@@ -32,6 +32,8 @@
 #               says it is not installed
 #   --no-ps1    leave out the PlayStation's core (built, not packaged);
 #               the PlayStation emulator then says its core is missing
+#   --no-music  leave out the Composer's engine (acestep.cpp); a new song
+#               then says it is not installed
 #
 # It does the steps itself (debootstrap, chroot, mksquashfs, xorriso)
 # rather than through live-build, because it has to run under WSL 1, the
@@ -47,20 +49,25 @@
 # mtools git, and a network. As root.
 set -eu
 
+# D313: one compile job per 2 GB free, never more than the cores: a job per core
+# on 12 cores in WSL's 8 GB was killed for memory building sd-cli.
+JOBS="${NEMO_JOBS:-$(awk -v n="$(nproc)" '/MemAvailable/ { j = int($2 / 2097152); if (j < 1) j = 1; if (j > n) j = n; print j }' /proc/meminfo)}"
+
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 WORK="/var/tmp/nemo-iso"
 OUT="$REPO/NemoIso.iso"
 MIRROR="http://deb.debian.org/debian"
-TOOLS=1; MINIMAL=0; LLAMA=1; ARTIST=1; PS1=1
+TOOLS=1; MINIMAL=0; LLAMA=1; ARTIST=1; PS1=1; MUSIC=1
 LLAMA_TAG="b11175"
 while [ $# -gt 0 ]; do
     case "$1" in
         --no-tools) TOOLS=0 ;;
-        --minimal) MINIMAL=1; LLAMA=0; TOOLS=0; ARTIST=0; PS1=0 ;;
+        --minimal) MINIMAL=1; LLAMA=0; TOOLS=0; ARTIST=0; PS1=0; MUSIC=0 ;;
         --no-llama) LLAMA=0 ;;
         --no-artist) ARTIST=0 ;;
         --no-ps1) PS1=0 ;;
+        --no-music) MUSIC=0 ;;
         --work) shift; WORK="$1" ;;
         --out)  shift; OUT="$1" ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
@@ -227,7 +234,7 @@ say "Nemo itself, from git"
 # A commit, not a working tree: nothing untracked can get into the image.
 mkdir -p "$ROOT/opt/nemo/app"
 git -C "$REPO" archive HEAD | tar -x -C "$ROOT/opt/nemo/app"
-for f in nemodoc nemo-fit build-llama.sh build-sd.sh build-pcsx.sh fetch-models.sh; do
+for f in nemodoc nemo-fit build-llama.sh build-sd.sh build-pcsx.sh build-ace.sh fetch-models.sh; do
     install -m 0755 "$REPO/install/linux/$f" "$ROOT/opt/nemo/app/$f"
 done
 git -C "$REPO" rev-parse HEAD > "$ROOT/opt/nemo/COMMIT"
@@ -355,6 +362,62 @@ rm -f "$ROOT/var/tmp/$VOSK_MODEL.zip"
 # The recogniser loads and hears the test recording in the image (D51's way:
 # from /, with -I), so a build whose speech cannot work says so here.
 in_root sh -c 'cd / && /opt/nemo/venv/bin/python -I -c "from pathlib import Path; from nemo import speech; print(\"speech heard:\", speech.transcribe(Path(\"/opt/nemo/app/tests/data/speech-lamp.wav\")))"'
+# Nemo's own voice (nemo/neural_voice.py): sherpa-onnx 1.13.8 by hash (Python 3.13
+# here; NOT 2.x, which dropped espeak-ng) and the two voices into /opt/nemo/voice.
+# Under QEMU as a Sandy Bridge without AVX (2026-12-05) Kitten, Kokoro and Piper all
+# spoke, word for word as Whisper heard them. espeak-ng above stays as the fallback.
+say "voice: sherpa-onnx 1.13.8, Kitten (live) and Kokoro's George (narrator)"
+in_root /opt/nemo/venv/bin/pip install --quiet --require-hashes \
+    -r /opt/nemo/app/nemo/data/voice-requirements.txt || echo "pip could not install sherpa-onnx"
+mkdir -p "$ROOT/opt/nemo/voice"
+for v in "kitten-nano-en-v0_8-int8 6fa5be852612ce761094ba74ee6123b4fc4acfefa79bf64dc63acae4a83af2fd" \
+         "kokoro-int8-multi-lang-v1_0 72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653"; do
+    set -- $v
+    if in_root curl -sSfL -o "/var/tmp/$1.tar.bz2" \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$1.tar.bz2" \
+        && in_root sh -c "echo '$2  /var/tmp/$1.tar.bz2' | sha256sum -c -"; then
+        # Python's own tarfile (bzip2 need not be in the image; the data filter keeps it in the folder).
+        in_root /opt/nemo/venv/bin/python -I -c "import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2], filter='data')" "/var/tmp/$1.tar.bz2" /opt/nemo/voice
+    else
+        echo "voice $1 did not download or did not match its sha256"
+    fi
+    rm -f "$ROOT/var/tmp/$1.tar.bz2"
+done
+# Says one line into a file in the image, so a build whose voice cannot work says so here.
+in_root sh -c 'cd / && /opt/nemo/venv/bin/python -I -c "from nemo import neural_voice as N; print(\"voice:\", N.describe(), N.run(\"live\", \"0\", \"Nemo is ready.\", \"/var/tmp/voice-test.wav\"))"'
+rm -f "$ROOT/var/tmp/voice-test.wav"
+# Nemo's hearing (nemo/speech.py, 2026-12-07): Parakeet TDT 110M (NVIDIA, CC-BY-4.0) as
+# sherpa-onnx's int8 transducer into /opt/nemo/speech, beside Vosk (kept: it hears where
+# Parakeet cannot). Under QEMU as a Sandy Bridge without AVX it heard as on the desktop.
+say "hearing: Parakeet TDT 110M"
+PARAKEET=sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8
+PARAKEET_SHA=f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b
+if in_root curl -sSfL -o "/var/tmp/$PARAKEET.tar.bz2" \
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$PARAKEET.tar.bz2" \
+    && in_root sh -c "echo '$PARAKEET_SHA  /var/tmp/$PARAKEET.tar.bz2' | sha256sum -c -"; then
+    in_root /opt/nemo/venv/bin/python -I -c "import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2], filter='data')" "/var/tmp/$PARAKEET.tar.bz2" /opt/nemo/speech
+else
+    echo "Parakeet did not download or did not match its sha256"
+fi
+rm -f "$ROOT/var/tmp/$PARAKEET.tar.bz2"
+in_root sh -c 'cd / && /opt/nemo/venv/bin/python -I -c "from pathlib import Path; from nemo import speech; print(\"hearing:\", speech.parakeet(), speech.transcribe(Path(\"/opt/nemo/app/tests/data/speech-lamp.wav\")))"'
+
+# The Anime Studio's scissors (nemo/cutout.py, D305): onnxruntime 1.32.0 by hash (its
+# cp313 manylinux wheel) and isnet-anime into /opt/nemo/cutout. NOT yet built into an
+# image or run under QEMU without AVX: onnxruntime's CPU kernels pick by CPUID.
+say "cut-out: onnxruntime 1.32.0 and isnet-anime"
+in_root /opt/nemo/venv/bin/pip install --quiet --no-deps --require-hashes \
+    -r /opt/nemo/app/nemo/data/cutout-requirements.txt || echo "pip could not install onnxruntime"
+mkdir -p "$ROOT/opt/nemo/cutout"
+CUT_SHA=f15622d853e8260172812b657053460e20806f04b9e05147d49af7bed31a6e99
+if in_root curl -sSfL -o /opt/nemo/cutout/isnet-anime.onnx \
+        "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-anime.onnx" \
+    && in_root sh -c "echo '$CUT_SHA  /opt/nemo/cutout/isnet-anime.onnx' | sha256sum -c -"; then
+    :
+else
+    echo "isnet-anime did not download or did not match its sha256"
+    rm -f "$ROOT/opt/nemo/cutout/isnet-anime.onnx"
+fi
 
 if [ "$TOOLS" -eq 1 ]; then
     say "the tools Nemo's steps run: KiCad, and the numeric packages Debian has"
@@ -449,6 +512,26 @@ if [ "$TOOLS" -eq 1 ]; then
         echo "CADCraft $CAD_V did not download or did not match its sha256"
     fi
     rm -f "$ROOT/var/tmp/cadcraft.tar.gz"
+    # The Workshop's Fitter (nemo/fitcheck.py): SolidCraft's command-line Linux
+    # build, pinned and checked by GitHub's sha256 (fitcheck.SOURCES; a test holds
+    # them together). Run under QEMU as a Sandy Bridge without AVX (2026-11-29): it
+    # imported a housing, placed the parts and found the overlap the desktop found.
+    # Needs only libc, libm and libgcc_s.
+    SC_V=0.51.2
+    SC_SHA=20fd6fa8cffbbfbeded6e50c8bba109f34be91ef3d8621b71b8e6a20f9da7e22
+    if in_root curl -sSfL -o /var/tmp/solidcraft.tar.gz \
+            "https://github.com/tangency-labs/solidcraft/releases/download/v$SC_V/solidcraft-cli-$SC_V-linux-x86_64.tar.gz" \
+        && in_root sh -c "echo '$SC_SHA  /var/tmp/solidcraft.tar.gz' | sha256sum -c -"; then
+        in_root tar -xzf /var/tmp/solidcraft.tar.gz -C /var/tmp
+        rm -rf "$ROOT/opt/nemo/solidcraft"
+        mkdir -p "$ROOT/opt/nemo/solidcraft"
+        install -m 0755 "$ROOT/var/tmp/solidcraft-cli-$SC_V-linux-x86_64/solidcraft-cli" "$ROOT/opt/nemo/solidcraft/solidcraft-cli"
+        cp "$ROOT/var/tmp/solidcraft-cli-$SC_V-linux-x86_64/"LICENSE* "$ROOT/var/tmp/solidcraft-cli-$SC_V-linux-x86_64/NOTICE" "$ROOT/opt/nemo/solidcraft/" 2>/dev/null || true
+        rm -rf "$ROOT/var/tmp/solidcraft-cli-$SC_V-linux-x86_64"
+    else
+        echo "SolidCraft $SC_V did not download or did not match its sha256"
+    fi
+    rm -f "$ROOT/var/tmp/solidcraft.tar.gz"
     # Books and the pack PDF (nemo/books.py): WordCraft's Linux build, pinned
     # the same way (books.SOURCES). Its CLI was run as a Westmere and as a
     # Sandy Bridge without AVX under QEMU (2026-11-11). The whole folder: the
@@ -475,8 +558,8 @@ if [ "$TOOLS" -eq 1 ]; then
     # AVX, AVX2, FMA and F16C off, soundcraft-cli mixed and bounced and filmcraft-cli made a
     # project and exported H.264. About 177 MB in the squashfs (measured, xz).
     for spec in \
-        "soundcraft 0.20.1 caefcf85c4f1138717d592d31ce5be07f2fca616ec36d63fac6760cdefbe28a9" \
-        "filmcraft 0.20.1 3e4fea3cb8d473e68f189a0a8792ba46160fab507adab3ab8920073fd41f24fa" \
+        "soundcraft 0.21.0 865c004305f8704fc5568b94a28db6f6ce5c2809a0a3ce34a02f62c07fdacf98" \
+        "filmcraft 0.21.0 4023f8c864ee2bf9b66319cd5b6e719e66c5f49b892720ae78bf62253af8d39d" \
         "craft-anything 0.6.1 83ec0730c9117f399122b315c63ed4c3a8d31ac55bddd74cb8b33cd2f76ef704"; do
         set -- $spec
         CK=$1; CV=$2; CSHA=$3; CT="$CK-$CV-linux-x86_64"
@@ -542,7 +625,7 @@ if [ "$LLAMA" -eq 1 ]; then
         -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
         -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF
     # D277: no chat web page (see build-llama.sh); Nemo uses the API only.
-    in_root sh -c 'cmake --build /var/tmp/llama/build --target llama-server -j "$(nproc)"'
+    in_root cmake --build /var/tmp/llama/build --target llama-server -j "$JOBS"
     install -D -m 0755 "$ROOT/var/tmp/llama/build/bin/llama-server" "$ROOT/opt/nemo/bin/llama-server"
     rm -rf "$ROOT/var/tmp/llama"
     in_root /opt/nemo/bin/llama-server --version
@@ -568,6 +651,21 @@ if [ "$ARTIST" -eq 1 ]; then
     chmod 1777 "$ROOT/opt/nemo/artist"
 fi
 
+if [ "$MUSIC" -eq 1 ]; then
+    # New songs (the Composer, 2026-12-06). acestep.cpp publishes no Linux
+    # build, so it is built here from the pinned commit with Nemo's thread
+    # patch (install/acestep/threads.patch), by the script nemodoc names. One
+    # ggml CPU library per CPU generation; the best is loaded when it runs
+    # (sse42 on the AH531). The 5.6 GB of models are not put in the image:
+    # nemo/composer.py reads them from the stick (Nemo/models/music) or
+    # nemodoc links them from the Windows disk into acestep/models.
+    say "the Composer's engine: acestep.cpp, pinned, every CPU generation"
+    in_root env NEMO_BUILD_DIR=/var/tmp/nemo-acestep /opt/nemo/app/build-ace.sh /opt/nemo
+    in_root sh -c '/opt/nemo/acestep/bin/ace-lm --help 2>&1 | grep -q Usage'
+    mkdir -p "$ROOT/opt/nemo/acestep/models"
+    chmod 1777 "$ROOT/opt/nemo/acestep/models"
+fi
+
 if [ "$PS1" -eq 1 ]; then
     # The PlayStation (owner, 2026-11-06: "add playstation also"). Debian
     # packages no PS1 core, so PCSX ReARMed is built here from a pinned tag
@@ -586,6 +684,10 @@ wc -l < "$ROOT/opt/nemo/manifest.sha256"
 say "tidied"
 in_root apt-get clean
 rm -rf "$ROOT/var/lib/apt/lists"/* "$ROOT/usr/sbin/policy-rc.d" "$ROOT/etc/resolv.conf"
+# D314: download caches, not tools. PlatformIO's held the 325 MB of archives
+# it had already unpacked into its packages, pip's 68 MB of wheels; with
+# them the B.23 squashfs was 4.34 GB, past the 4 GB a FAT32 stick holds.
+rm -rf "$ROOT/root/.cache" "$ROOT/opt/nemo/platformio/.cache"
 echo nemo > "$ROOT/etc/hostname"
 # live-boot writes a file here early in a boot and says so on the screen
 # if the folder is not there, which without ifupdown it is not.
@@ -608,6 +710,14 @@ say "the file system, packed"
 mksquashfs "$ROOT" "$ISO/live/filesystem.squashfs" -comp xz -noappend -no-progress \
     -e "$ROOT/proc" -e "$ROOT/sys" -e "$ROOT/dev/pts" > "$WORK/mksquashfs.log"
 tail -3 "$WORK/mksquashfs.log"
+# D314: the stick is FAT32, which holds no file of 4 GiB or more. Stop here
+# rather than finish an image that cannot be put on it.
+SQ=$(stat -c %s "$ISO/live/filesystem.squashfs")
+if [ "$SQ" -ge 4294967296 ]; then
+    echo "the squashfs is $SQ bytes: a FAT32 stick holds no file of 4 GiB or more" >&2
+    exit 1
+fi
+echo "squashfs: $SQ bytes, $(( (4294967296 - SQ) / 1048576 )) MB under FAT32's 4 GiB"
 # The tree is in the squashfs now, and the kernel and initrd are copied
 # out. Removed here so the disk holds the tree and the image one at a
 # time: on the machine this was written on there was room for little more.

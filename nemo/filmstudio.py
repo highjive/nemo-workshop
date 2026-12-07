@@ -31,15 +31,14 @@ import json
 import re
 import shutil
 import time
-import wave
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 # What NemoDoc.ps1 fetches into <prefix>\tools (a test ties them): GyanD's
-# release, with its own sha256 on GitHub, checked 2026-10-22.
-SOURCE = ("ffmpeg-9.0.2-essentials_build.7z", 35430500,
-          "4705843ccaaf54257c16ad90f3e952ece33c17df964ecf7bfdbb0f49c7171077")
-FOLDER = "ffmpeg-9.0.2-essentials_build"
+# release, with its own sha256 on GitHub, checked 2026-10-22; 9.1 from 2026-12-06.
+SOURCE = ("ffmpeg-9.1-essentials_build.7z", 36671021,
+          "835b9a733445ba7a56a37a26cf7bde84e2f3ce7da2a8ec984276bb2abb1b922c")
+FOLDER = "ffmpeg-9.1-essentials_build"
 
 WIDTH, HEIGHT, FPS = 1280, 720, 30
 SCENE_CHARS = 700            # a scene is a few paragraphs, about a minute read aloud
@@ -60,6 +59,8 @@ class Scene:
     text: str                       # what the Narrator reads
     prompt: str = ""                # what the Storyboard Artist paints
     picture: str = ""               # a picture to use, or "" to paint one
+    place: str = ""                 # the Designer's place, empty of people (D310)
+    figures: list = field(default_factory=list)   # [look, small?] of each one in the scene
 
 
 @dataclass
@@ -114,6 +115,25 @@ def _story_text(folder: Path) -> str:
     return "\n\n".join(f.read_text(encoding="utf-8-sig", errors="replace") for f in files)
 
 
+# D302 (2026-12-05, the Anime Studio from "The Lighthouse Keeper's Cat"): a shot was
+# painted from the words "Mr." alone, and the film's scene from "Thompson sat ...": a full
+# stop after a title or an initial does not end a sentence.
+_NOT_AN_END = re.compile(r"(?:\b(?:Mr|Mrs|Ms|Mx|Dr|St|Prof|Capt|Sgt|Rev|Mt|Jr|Sr|No|vs|etc)"
+                         r"|(?<![A-Za-z])[A-Z])\.$")
+
+
+def sentences(text: str) -> list[str]:
+    """The text's sentences, in order: a break after . ! or ?, but not after
+    Mr. Dr. St. and the like, or an initial (J. R.)."""
+    out = []
+    for piece in re.split(r"(?<=[.!?])\s+", text.strip()):
+        if out and _NOT_AN_END.search(out[-1]):
+            out[-1] = f"{out[-1]} {piece}"
+        elif piece:
+            out.append(piece)
+    return out
+
+
 def _prompt(text: str, title: str = "", known: set[str] = frozenset()) -> str:
     """What the Artist paints for a scene: the story's title, so it knows
     what the story is about, and the first of the scene's first three
@@ -121,9 +141,9 @@ def _prompt(text: str, title: str = "", known: set[str] = frozenset()) -> str:
     (2026-11-06: scenes were painted from "He climbed the spiral staircase"
     and "a pair of bright eyes blinked open", with no cat and no lighthouse)."""
     from .artist import STYLE
-    sentences = re.split(r"(?<=[.!?])\s+", text.strip())
-    named = [x for x in sentences[:3] if any(n.split()[-1] in x for n in known)]
-    pick = (named or sentences)[0]
+    said = sentences(text)
+    named = [x for x in said[:3] if any(n.split()[-1] in x for n in known)]
+    pick = (named or said)[0]
     about = f", from the story \"{title}\"" if title else ""
     lit = colours(text)
     hue = f", in {' and '.join(lit)} light" if lit else ""
@@ -215,6 +235,66 @@ def plan_for(cfg, story: Path) -> Plan:
     title = title_and_request(Path(story))[0] or Path(story).name
     kept = studio(cfg, title) / "film.json"
     return load_plan(kept) if kept.is_file() else plan_story(story)
+
+
+def kept(cfg, story: Path) -> bool:
+    """Has this story a film plan kept (made before, or changed by hand)?"""
+    from .artist import title_and_request
+    title = title_and_request(Path(story))[0] or Path(story).name
+    return (studio(cfg, title) / "film.json").is_file()
+
+
+def design_pictures(plan: Plan, story: Path, router, say=print) -> list[str]:
+    """D304: the scenes' pictures written by the Anime Studio's Designer (the
+    model, held to a schema, checked in code): who is there as they look, what
+    they do, the place. Before, a scene was painted from one sentence of it
+    ("But Luna did not stop."). [] = done; else the faults, and the pictures
+    from sentences are kept."""
+    from . import anime as A
+    from .artist import STYLE
+    draft = A.from_story(Path(story))
+    if len(draft.shots) != len(plan.scenes):
+        return ["the plan's scenes are not the story's"]
+    faults = A.design(draft, Path(story), router, say=say)
+    if faults:
+        return faults
+    about = f", from the story \"{plan.title}\"" if plan.title else ""
+    for scene, shot in zip(plan.scenes, draft.shots):
+        lit = colours(scene.text)
+        hue = f", in {' and '.join(lit)} light" if lit else ""
+        words = A.prompt_for(A.Plan(draft.title, "", draft.cast, draft.places), shot)
+        scene.prompt = f"{STYLE}{about}{hue}: {words}"
+        # D310: kept, so the scene can be laid out as the anime's are (placed_scene).
+        scene.place = draft.places[shot.place].look if shot.place in draft.places else ""
+        scene.figures = [[draft.cast[w].look, A.is_creature(draft.cast[w].look)]
+                         for w in shot.who if w in draft.cast and draft.cast[w].look]
+    return []
+
+
+def placed_scene(cfg, work: Path, s: Scene, n: int, out: Path, say=print) -> Path:
+    """D310 (owner 2026-12-06, "all of it": the anime's cure for jumbled pictures in the
+    films too): the scene's place painted empty, each one in it painted alone and cut
+    out, laid out by code (anime.lay_out), then the scene painted over it lightly. The
+    sheets are kept in <work>/sheets by what they show, so a look is painted once."""
+    import hashlib
+    from . import anime as A, artist
+    from .artist import STYLE
+    sheets = work / "sheets"
+    sheets.mkdir(parents=True, exist_ok=True)
+
+    def sheet(prompt: str) -> Path:
+        key = hashlib.sha1(prompt.encode("utf-8")).hexdigest()[:12]
+        path = sheets / f"{key}.png"
+        if not path.is_file():
+            artist.paint(path, prompt, cfg, seed=SEED + int(key[:4], 16) % 1000,
+                         size=A.SHEET, say=say, signed=False)
+        return path
+    place = sheet(f"{s.place}, empty, no people. {STYLE}")
+    figures = [(sheet(A.figure_words(look, STYLE)), bool(small)) for look, small in s.figures]
+    layout = A.lay_out(place, figures, work / f"scene{n:02d}.layout.png")
+    artist.paint(out, s.prompt, cfg, seed=SEED + n, size=A.FRAME, reference=layout,
+                 strength=A.BLEND, steps=A.BLEND_STEPS, say=say, signed=False)
+    return out
 
 
 def clip_spec(text: str) -> tuple[str, float | None, float | None]:
@@ -345,7 +425,17 @@ def make_film(cfg, plan: Plan, paint: bool = True, say=print) -> Made:
                 from . import artist
                 # D280 (2026-11-19): one seed for every scene gave every picture the
                 # same layout (seven towers alike); each scene has its own now.
-                artist.paint(pic, s.prompt, cfg, seed=SEED + n, say=say)
+                from . import cutout
+                placed = False
+                if s.place and s.figures and cutout.available():
+                    try:
+                        placed_scene(cfg, work, s, n, pic, say)
+                        placed = True
+                    except cutout.CutoutError as exc:
+                        say(f"Film Studio: scene {n} painted whole ({exc})")
+                if not placed:
+                    # Unsigned (D306, owner 2026-12-06: "no signing anime or movies").
+                    artist.paint(pic, s.prompt, cfg, seed=SEED + n, say=say, signed=False)
                 painted += 1
             elif cover is not None and cover.is_file():
                 pic = cover

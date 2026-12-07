@@ -220,6 +220,19 @@ class TestStories(unittest.TestCase):
         self.assertFalse(writer.safe_to_fix(lint("SentenceCapitalization", "Capitalization",
                                                  "the", 0, "A")))
 
+    def test_d312_titles_and_sentence_starts_get_their_capitals(self):
+        # D312 (2026-12-06): the 4B wrote "mr. thompson" and "too soon. he caught"; Harper
+        # caught only some, so one chapter went back for 'mr' and another kept both.
+        text = "It came too soon. he caught it. mr. thompson waited. “now,” she said."
+        with mock.patch.object(writer, "check", return_value=[]):
+            out, fixed, _ = stories.writer_pass(text, "The Lamp", {"Thompson"})
+        self.assertEqual(out, "It came too soon. He caught it. Mr. thompson waited. "
+                              "“Now,” she said.")
+        self.assertEqual(fixed, ["mr. -> Mr.", "he -> He", "now -> Now"])
+        # Never after a title, and never inside a sentence.
+        self.assertEqual(stories.capitals("Dr. Lee met Mr. smith and the cat.")[0],
+                         "Dr. Lee met Mr. smith and the cat.")
+
     def test_harper_is_given_the_text_with_its_own_line_breaks(self):
         # 2026-11-08: written with Windows' CR LF, Harper's offsets ran one ahead
         # per line break and every fix after the first paragraph was skipped.

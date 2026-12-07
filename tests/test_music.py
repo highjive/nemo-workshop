@@ -84,7 +84,7 @@ class TestTheShelf(AShelf):
 
     def test_the_team(self):
         self.assertEqual([e.title for e in staff.team("music")], ["Player", "DJ", "Writer", "Mix Engineer",
-                                                                  "Mastering Engineer"])
+                                                                  "Mastering Engineer", "Composer"])
 
 
 class TestTheDJ(AShelf):
