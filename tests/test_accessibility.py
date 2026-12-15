@@ -1,5 +1,5 @@
-"""Accessibility (2026-11-08, the third of the owner's order, after Claude Code
-Game Studios' accessibility checklist): text that can be made larger, Enter
+"""Accessibility (2026-11-08, the third of the owner's order, an
+accessibility checklist): text that can be made larger, Enter
 presses the focused button, a department's people reachable by keyboard, and
 nothing that flashes more than three times a second. Status was already said
 in words as well as colour (the step list's stamps)."""

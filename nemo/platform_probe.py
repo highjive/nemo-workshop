@@ -244,6 +244,11 @@ def os_label() -> str:
 # installs into a folder named for its major version -- so a search for
 # "9.0" silently misses 10.0, which is the current release.
 _TOOL_GLOBS = {
+    # The Art Studio's Renderer (nemo/blender.py): Blender as its own installer puts it.
+    "blender": [
+        r"C:\Program Files\Blender Foundation\Blender *\blender.exe",
+        "/opt/nemo/blender/blender",
+    ],
     "kicad-cli": [
         r"C:\Program Files\KiCad\*\bin\kicad-cli.exe",
         r"C:\Program Files (x86)\KiCad\*\bin\kicad-cli.exe",

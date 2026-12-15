@@ -27,7 +27,7 @@ started from the prompt window with the request in request.md. Then:
 
 The model is asked nothing by the Editor: reading costs
 minutes here.
-The CANON (2026-11-08, after Claude Code Game Studios' world-builder: a
+The CANON (2026-11-08: a
 record of what is established, every new piece checked against it). canon.json
 and canon.md hold each person's name, he or she and the chapter that first
 named them, and each chapter's line and the words it ended on. A chapter is

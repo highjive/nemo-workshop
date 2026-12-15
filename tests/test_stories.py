@@ -203,7 +203,7 @@ OPEN2 = ("The wind howled like a wounded beast, tearing at the lighthouse's ston
 
 
 class TestTheCanon(unittest.TestCase):
-    """2026-11-08, after Claude Code Game Studios' world-builder: what the story
+    """2026-11-08: what the story
     has established is kept, and each chapter is checked against it. In the
     lighthouse story the first chapter relit the lamp, the second chapter's
     event, and every chapter opened "The wind howled like a wounded beast"."""

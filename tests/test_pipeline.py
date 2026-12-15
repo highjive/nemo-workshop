@@ -221,8 +221,8 @@ class TestPackStage(PipelineCase):
         self.assertEqual(self.project.given_signoffs(), {})
 
     def test_a_damaged_safety_record_fails_closed(self):
-        # 2026-11-08 (after Claude Code Game Studios' "a missing config falls
-        # back to defaults silently"): a damaged .nemo/safety.json was read as
+        # 2026-11-08 (looking for a setting that falls back to its default
+        # silently when it cannot be read): a damaged .nemo/safety.json was read as
         # no findings, so a pack made on its own listed no safety sign-off.
         from nemo.gui import controller as C
         from nemo.results import load_safety

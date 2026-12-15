@@ -184,6 +184,13 @@ def _art_studio(t, ctx):
         if m:
             args.append(f"width={float(m.group(1)) * (10 if m.group(2).lower() == 'cm' else 1):g}")
         return Reply(RUN, "The Designer raises it from the picture; the Editor checks it.", args)
+    if _has(t, "render"):
+        # Blender's picture of a model (nemo/blender.py; owner, 2026-12-15).
+        name = _after(t, "render").strip(" .,'\"")
+        name = re.sub(r"^(?:the|my)\s+|\s+in blender$", "", name, flags=re.I).strip()
+        if not name:
+            return Reply(SAY, "Which model? Say 'render <its name>' ('list' shows them).")
+        return Reply(RUN, "The Renderer pictures it in Blender.", ["model", "render", name])
     kind = next((k for k in _KINDS if _has(t, k, k + "s")), "")
     if _has(t, "kinds", "what can you make"):
         return Reply(RUN, "", ["model", "kinds"])

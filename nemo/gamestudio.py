@@ -1,11 +1,8 @@
 """The Game Studio (owner, 2026-11-09): games made in Godot from the owner's own idea.
 
-He asked for it built "using Claude Code Game Studio files with the Godot as the
-engine", and that "games are created from the ideas I tell it, not the questions
-about my gaming history". From the Claude Code Game Studios template (MIT, Donchitos,
-read in a folder of the owner's own game) Nemo takes its PROCESS (an idea, a design, a build, a
-test before anyone plays) and its Godot 4.4-4.7 notes; its 49 agents and its
-onboarding questions are for Claude, not for Nemo's small models, and are not used.
+He asked for Godot as the engine, and that "games are created from the ideas I tell
+it, not the questions about my gaming history". The PROCESS: an idea, a design, a build,
+a test before anyone plays.
 
 The studio's people:
 
@@ -755,8 +752,8 @@ randf_range and randi_range (not rand_range), Time.get_ticks_msec() (not OS's),
 an Array's remove_at(index) (not remove), range(a, b) (not a..b).
 Connect a signal as its_signal.connect(a_callable), never connect("name", self, "method").
 Answer with the script only, in one ```gdscript block."""
-# The renames above: Godot 4.0's own, and the template's deprecated-apis.md (Claude Code
-# Game Studios, MIT): told none, qwen3-8b wrote Sprite and connect("...", self, "...").
+# The renames above: Godot 4.0's own. Told none, qwen3-8b wrote Sprite and
+# connect("...", self, "...").
 
 
 _PLAYS = (r"(?:steer|fly|drive|guide|control|sail|ride|pilot|are|play as|be)\s+(?:a|an|the)?\s*"
@@ -850,8 +847,7 @@ def slips(script: str) -> tuple[str, list[str]]:
                       text, flags=re.M)
     if n:
         fixed.append(f"'A has B' made 'B in A' ({n})")
-    # Godot 3's connect("signal", self, "method") is Godot 4's signal.connect(method): the
-    # template's deprecated-apis.md (Claude Code Game Studios) gives the mapping.
+    # Godot 3's connect("signal", self, "method") is Godot 4's signal.connect(method).
     text, n = re.subn(r"\b(?:(\w+(?:\.\w+)*)\.)?connect\(\s*\"(\w+)\"\s*,\s*self\s*,\s*\"(\w+)\"\s*\)",
                       lambda m: (f"{m.group(1)}." if m.group(1) else "") + f"{m.group(2)}.connect({m.group(3)})",
                       text)

@@ -121,9 +121,8 @@ def _jobs_path() -> Path:
 
 
 # ------------------------------------------------------------ builds
-# Speed between builds (2026-11-08, after Claude Code Game Studios'
-# performance-analyst: "compare performance across builds to detect
-# regressions"). Each timing says which Nemo ran it and where, so a build is
+# Speed between builds (2026-11-08: compare performance across builds to
+# find regressions). Each timing says which Nemo ran it and where, so a build is
 # only ever compared with the build before it ON THE SAME MACHINE: the desktop
 # slices in a second what the AH531 takes a minute over (mistake 3).
 _BUILD: list[str] = []

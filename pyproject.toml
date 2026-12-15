@@ -38,4 +38,4 @@ include = ["nemo*"]
 
 [tool.setuptools.package-data]
 "nemo.prompts" = ["*.md"]
-"nemo" = ["data/parts/*.yaml", "data/evals/*.jsonl", "data/logo/*.png", "data/logo/*.ico", "data/departments/*.jpg"]
+"nemo" = ["data/parts/*.yaml", "data/evals/*.jsonl", "data/logo/*.png", "data/logo/*.ico", "data/departments/*.jpg", "data/blender/*.py"]

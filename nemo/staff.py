@@ -94,8 +94,7 @@ DEPARTMENTS: dict[str, Department] = {d.key: d for d in (
                "Diagnose what has gone wrong with the machine, the model, a design or "
                "the stick, and suggest a remedy; nothing is changed without your yes."),
     # The Game Studio (owner, 2026-11-09; nemo/gamestudio.py). Games made in Godot from
-    # the owner's own idea; from Claude Code Game Studios (MIT) only its process: idea,
-    # design, build, test. The desktop's only: Godot is not proven on the AH531.
+    # the owner's own idea, by its process: idea, design, build, test. The desktop's only: Godot is not proven on the AH531.
     Department("studio", "Game Studio",
                "Your game ideas made into games you can play, in the Godot engine: "
                "designed, built and tested here."),

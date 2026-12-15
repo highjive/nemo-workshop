@@ -1170,6 +1170,18 @@ def cmd_model(args, cfg: Config) -> int:
     from . import modelkit
     if args.action == "relief":
         return _relief(args, cfg)
+    if args.action == "render":
+        from . import blender
+        if not args.spec:
+            raise SystemExit("name the model: nemo model render <name>")
+        if not (modelkit.folder(cfg, args.spec) / "model.stl").is_file():
+            print(f"Renderer: there is no model called {args.spec!r} (nemo model list).")
+            return 1
+        print("Renderer: rendering in Blender (about a quarter of a minute here, minutes on an "
+              "old laptop)...", flush=True)
+        done = blender.render_model(cfg, args.spec)
+        print(f"Renderer: {done.said}." + (f" It is {done.png}." if done.ok else ""))
+        return 0 if done.ok else 1
     if args.action == "shapes":
         for k, keys in modelkit.SHAPES.items():
             print(f"{k:<12} {', '.join(keys)}, at [x, y, z], rotate [rx, ry, rz], op add|cut")
@@ -2715,9 +2727,10 @@ def main(argv: list[str] | None = None) -> int:
     ah.add_argument("--load", action="store_true", help="load it now, if it fits")
     md = sub.add_parser("model", help="the Art Studio: 3D printable models from shapes")
     md.add_argument("action", nargs="?", default="list",
-                    choices=["list", "build", "shapes", "kinds", "make", "card", "split", "relief"])
+                    choices=["list", "build", "shapes", "kinds", "make", "card", "split", "relief",
+                             "render"])
     md.add_argument("spec", nargs="?",
-                    help="build: a JSON list of shapes; make: the kind; card, split: the model; "
+                    help="build: a JSON list of shapes; make: the kind; card, split, render: the model; "
                          "relief: a picture on the pictures shelf (or its path)")
     md.add_argument("choices", nargs="*",
                     help="make: the model's name, then key=value choices (`nemo model kinds`)")

@@ -90,6 +90,8 @@ def activate() -> Path:
         # Nor cut figures out with this machine's isnet-anime (nemo/cutout.py); the
         # Anime Studio's placing tests turn it on or stand in for it.
         os.environ["NEMO_CUTOUT"] = "off"
+        # Nor render with this machine's Blender (nemo/blender.py); its test turns it on.
+        os.environ["NEMO_BLENDER"] = "off"
         # Nor does the Archivist reuse one test's answers in another
         # (nemo/archivist.py); its own tests turn it on.
         os.environ["NEMO_ARCHIVE"] = "off"

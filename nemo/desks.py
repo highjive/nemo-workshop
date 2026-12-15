@@ -130,6 +130,15 @@ def _stories(cfg):
     return out
 
 
+def _model_picture(folder: Path, kind) -> Path | None:
+    """A relief's top view; else Blender's render when there is one, else Nemo's drawing."""
+    for f in (("model-top.png", "model-iso.png") if kind == "relief"
+              else ("model-render.png", "model-iso.png")):
+        if (folder / f).is_file():
+            return folder / f
+    return folder / ("model-top.png" if kind == "relief" else "model-iso.png")
+
+
 def _models(cfg):
     from . import modelkit
     out = []
@@ -139,9 +148,10 @@ def _models(cfg):
                          f"Folder: {m['folder']}",
                          [Action("Its card", ["model", "card", m["name"]]),
                           # the Print Shop knows a model by its folder's name (printshop.models)
-                          Action("Slice it for the printer", ["print", "slice", Path(m["folder"]).name])],
-                         next((Path(m["folder"]) / f for f in ("model-top.png", "model-iso.png")
-                               if m.get("kind") == "relief" or f == "model-iso.png"), None)))
+                          Action("Slice it for the printer", ["print", "slice", Path(m["folder"]).name]),
+                          # Blender's picture of it, where Blender is installed (nemo/blender.py)
+                          Action("Render it in Blender", ["model", "render", m["name"]])],
+                         _model_picture(Path(m["folder"]), m.get("kind"))))
     return out
 
 
@@ -336,7 +346,7 @@ DESKS = {
     "library": Desk("Stories", "Story", "New story", "Describe the story you would like, then press Ask.",
                     _stories, "No stories yet."),
     "art_studio": Desk("Models", "Model", "New model", "Say what to make: 'a tag saying SHED', "
-                       "'a box 80 mm wide', or 'a relief of <picture>'.", _models, "No models yet."),
+                       "'a box 80 mm wide', 'a relief of <picture>', or 'render <model>'.", _models, "No models yet."),
     "storeroom": Desk("Stock", "Item", "Add to stock", "Say 'add 10 resistors in drawer 2'.", _stock,
                       "Nothing in stock yet."),
     "theatre": Desk("Videos and pictures", "Show", "Add a video", "Put videos on the Storeroom's videos "

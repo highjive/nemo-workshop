@@ -36,8 +36,7 @@ STATUS_COLOUR = {"passed": PASS, "done": PASS, "failed": FAIL,
 SIZES = {"body": (10, "normal"), "small": (9, "normal"), "strong": (10, "bold"),
          "h2": (12, "bold"), "title": (15, "bold"), "brand": (15, "bold"),
          "stamp": (9, "bold"), "mono": (9, "normal")}
-# Text size (2026-11-08, after Claude Code Game Studios' accessibility
-# checklist: "text readable at minimum font size"): per cent of SIZES, kept
+# Text size (2026-11-08, an accessibility check: text readable at its smallest): per cent of SIZES, kept
 # in gui.json "text_size", changed with Ctrl + and Ctrl - or the header's
 # Text button. The smallest, 9 pt, is small on the AH531's 1366x768 screen.
 TEXT_SIZES = (100, 125, 150, 175)

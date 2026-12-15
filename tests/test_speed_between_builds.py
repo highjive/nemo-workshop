@@ -1,5 +1,4 @@
-"""Speed between builds (2026-11-08, after Claude Code Game Studios'
-performance-analyst): each timing says which Nemo ran it and on which
+"""Speed between builds (2026-11-08): each timing says which Nemo ran it and on which
 machine, a build is compared only with the build before it on the same
 machine, and the Doctors say when a job has got slower."""
 from __future__ import annotations

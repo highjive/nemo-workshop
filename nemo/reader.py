@@ -135,8 +135,8 @@ def check(what: str, value, quote: str, page: int, pages: dict[int, str]) -> Fou
     return Found(what, value, quote, page, True)
 
 
-# Words of the sections that hold what the Reader is asked for (2026-11-08,
-# after Claude Code Game Studios' "read the section, not the file"). A long
+# Words of the sections that hold what the Reader is asked for (2026-11-08:
+# read the section, not the file). A long
 # datasheet's pin table or electrical table can sit after page 30: taking the
 # first PAGE_CHARS left it out, whatever it said.
 WANTED = ("pin description", "pin configuration", "pin function", "pinout", "pin assignment",
