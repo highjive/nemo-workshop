@@ -12,6 +12,8 @@ the operating system does with the call, which a mock cannot show.
 """
 from __future__ import annotations
 
+import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -100,6 +102,18 @@ class TestStop(ModeProcessCase):
             self.assertFalse(modes.stop())
         kill.assert_not_called()
         self.assertFalse(self.state.exists())
+
+    @unittest.skipUnless(IS_WINDOWS, "a process's start is only read on Windows")
+    def test_a_program_given_the_old_number_is_left_alone(self):
+        # D318: after a restart Windows gave the model's old number to another
+        # program; it was taken for the model, and stop() ended it.
+        proc = self.sleeper()
+        self.record(proc.pid)
+        old = time.time() - 3600
+        os.utime(self.state, (old, old))
+        self.assertFalse(modes.current().running)
+        self.assertFalse(modes.stop())
+        self.assertIsNone(proc.poll(), "another program was ended")
 
     def test_stop_with_no_state_file_is_quiet(self):
         self.assertFalse(modes.stop())
@@ -330,6 +344,21 @@ class TestMemoryComingBack(unittest.TestCase):
         ok, msg, stop, popen = self.start([1995, 1995, 3958], old=self.running(), held=2400)
         self.assertTrue(ok, msg)
         stop.assert_called(); popen.assert_called()
+
+    def test_a_port_another_server_holds_is_refused(self):
+        # D319: that server answered, so Nemo said "up" and talked to a stranger.
+        with mock.patch.object(modes, "_port_free", return_value=False):
+            ok, msg, stop, popen = self.start([4000])
+        self.assertFalse(ok)
+        self.assertIn("another program", msg)
+        popen.assert_not_called()
+
+    def test_a_held_port_is_seen(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0)); s.listen()
+            port = s.getsockname()[1]
+            self.assertFalse(modes._port_free(port))
+        self.assertTrue(modes._port_free(port))
 
     def test_it_says_so_when_the_memory_did_not_come_back(self):
         ok, msg, stop, popen = self.start([1995], old=self.running(), held=2400)

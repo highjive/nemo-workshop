@@ -387,6 +387,32 @@ def pid_alive(pid: int | None) -> bool:
         return False
 
 
+def process_started(pid: int) -> float | None:
+    """When a process started, in seconds since 1970; None if not known.
+    Windows only: Linux counts from boot, so a corrected clock moves it."""
+    if not IS_WINDOWS or not pid:
+        return None
+    try:
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32")                   # type: ignore[attr-defined]
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(ctypes.c_uint64)] * 4
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        h = k32.OpenProcess(0x1000, False, int(pid))
+        if not h:
+            return None
+        try:
+            t = [ctypes.c_uint64() for _ in range(4)]     # created, ended, kernel, user
+            if not k32.GetProcessTimes(h, *(ctypes.byref(x) for x in t)):
+                return None
+            return t[0].value / 1e7 - 11644473600         # 100 ns steps since 1601
+        finally:
+            k32.CloseHandle(h)
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
 def process_rss_mb(pid: int) -> int:
     """Resident memory of one process, in MB. 0 if it cannot be read.
 

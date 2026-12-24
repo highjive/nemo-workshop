@@ -6,10 +6,12 @@ this file only draws it and wires up the controls.
 
 from __future__ import annotations
 
+import functools
 import math
 import os
 import sys
 import re
+import subprocess
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
@@ -6676,7 +6678,16 @@ class Gaming(tk.Toplevel):
         return win
 
 
+def no_console_windows() -> None:
+    """D322: under pythonw every program Nemo runs opened a console window of
+    its own. Now none does unless it asks (creationflags given)."""
+    if sys.platform == "win32":
+        subprocess.Popen.__init__ = functools.partialmethod(
+            subprocess.Popen.__init__, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
 def main(prompt: bool = False) -> int:
+    no_console_windows()
     app = NemoApp()
     if prompt:
         # At boot Nemo opens at its home: Nemo Mode, or the prompt window

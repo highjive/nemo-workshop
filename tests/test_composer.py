@@ -215,6 +215,14 @@ class TestComposing(AHome):
         self.assertIn("4.0 s long", str(e.exception))
         self.assertEqual(list((self.shelf / "composed").glob("*.wav")), [])
 
+    def test_a_song_made_too_long_is_cut_and_faded(self):
+        # D323: the planner chose 38 s when 30 were asked, and the song was thrown away.
+        run, _ = fake_engine(17.0)
+        with mock.patch.object(C, "_run", side_effect=run):
+            song = C.compose(self.cfg, "a tune", None, 10, say=lambda *_: None)
+        self.assertEqual(C.check(song.path, 10), [])
+        self.assertEqual(song.about["seconds"], 10)
+
     def test_made_again_with_its_own_seeds_and_words(self):
         run, _ = fake_engine(10.4)
         with mock.patch.object(C, "_run", side_effect=run):

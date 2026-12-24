@@ -165,6 +165,17 @@ class TestTheLabsForemanAndTimekeeper(unittest.TestCase):
         self.assertEqual(foreman.loads(o), 1)
         self.assertEqual(foreman.order(q, loaded="design")[-1].kind, "eval")
 
+    def test_a_job_added_while_the_queue_runs_is_kept(self):
+        # D321: the queue as it was at the start was written back over it.
+        from nemo import foreman
+        with tempfile.TemporaryDirectory() as t,                 mock.patch.object(foreman, "queue_path", return_value=Path(t) / "queue.json"):
+            first, later = foreman.test_job("lamp"), foreman.test_job("clock")
+            foreman.add([first])
+            done = foreman.run(None, say=lambda m: None,
+                               run_job=lambda j: bool(foreman.add([later])))
+            self.assertEqual([j for j, _ in done], [first])
+            self.assertEqual(foreman.load(), [later])
+
     def test_a_firmware_test_is_timed(self):
         from nemo import cli, timekeeper
         from nemo.config import Config

@@ -72,6 +72,17 @@ technical report, docs/nemoiso-report.html). Code comments cite them as
    `AIRSOFT_MAX_JOULES` is 0.7, the owner's own figure (2026-10-07), not checked against a statute; only he changes it. MASTER_PUBLIC_KEY is
    a literal compiled in by `tools/embed-key.py`.
 
+7. **When something fails, look first for a missing connection** between two parts
+   that each work: systems, like people, need connections. Rule 3 is one case.
+   When a new thing is added, list every part that should know of it and tell
+   them all.
+8. **Listen to a sung song before calling it done.** The Composer's checks see
+   length and silence, not words. With one set of words, loud rock lost about
+   half the lines a try (6 tries), and asking for a "clear voice up front, every
+   word clear" about a quarter (9 tries; the best lost 1 of 17). So several
+   tries, each listened to, and the best one kept. Someone's own words are sung
+   as they wrote them, never corrected.
+
 ## Conventions
 
 - Every defect fix gets a regression test that fails on the old code. Prove the

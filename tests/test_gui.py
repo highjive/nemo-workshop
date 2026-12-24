@@ -144,6 +144,18 @@ class TestSignoffs(Env):
 
 
 class TestRunning(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "only Windows opens a console window")
+    def test_the_window_s_own_programs_open_no_console(self):
+        # D322: pythonw has no console, so each git, whisper or slicer run flashed one up.
+        import subprocess
+        from nemo.gui import app
+        with mock.patch.object(subprocess.Popen, "__init__", subprocess.Popen.__init__),                 mock.patch("_winapi.CreateProcess", side_effect=OSError("stopped here")) as made:
+            app.no_console_windows()
+            for kw, want in (({}, 0x08000000), ({"creationflags": 0x10}, 0x10)):
+                with self.assertRaises(OSError):
+                    subprocess.run(["git"], **kw)
+                self.assertEqual(made.call_args[0][5], want)
+
     def test_children_use_python_not_pythonw(self):
         with mock.patch.object(sys, "executable", r"C:\Nemo\venv\Scripts\pythonw.exe"), \
              mock.patch("os.path.exists", return_value=True):

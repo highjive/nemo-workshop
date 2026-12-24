@@ -109,7 +109,8 @@ def make(cfg, dest: Path | None = None, now: _dt.datetime | None = None) -> Made
     part = final.with_suffix(".zip.part")
     entries, total, left_out = [], 0, []
     try:
-        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED,
+                             strict_timestamps=False) as z:      # D320: dates before 1980
             for name, src in sources(cfg):
                 if not src.exists():
                     left_out.append(name)

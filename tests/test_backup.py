@@ -87,6 +87,13 @@ class TestWhatGoesIn(AHome):
         self.assertNotEqual(first.path, second.path)
         self.assertEqual(backup.listing(inside), [second.path, first.path])
 
+    def test_a_file_dated_before_1980_goes_in(self):
+        # D320: a zip holds no earlier date, and one such file stopped the backup.
+        f = self.home / "nemo-projects" / "lamp" / "brief.yaml"
+        os.utime(f, (86400, 86400))
+        made = backup.make(self.cfg, self.home / "backups")
+        self.assertIn("projects/lamp/brief.yaml", self.names(made))
+
     def test_no_half_file_is_left_when_it_fails(self):
         with mock.patch("nemo.backup.zipfile.ZipFile.write", side_effect=OSError("disk full")):
             with self.assertRaises(backup.BackupError) as cm:

@@ -225,6 +225,26 @@ def measure(path: Path) -> tuple[float, float]:
     return seconds, (20 * math.log10(rms) if rms > 0 else -120.0)
 
 
+def cut_long(path: Path, seconds: float, fade_s: float = 1.5) -> None:
+    """D323: a song planned longer than asked ends where it was asked to, fading out."""
+    import array
+    with wave.open(str(path), "rb") as w:
+        rate, wide, keep = w.getframerate(), w.getnchannels(), int(seconds * w.getframerate())
+        if w.getsampwidth() != 2 or w.getnframes() <= keep + LENGTH_SLACK * rate:
+            return
+        shape, data = w.getparams(), array.array("h", w.readframes(keep))
+    fade = min(len(data), int(fade_s * rate) * wide)
+    if sys.byteorder != "little":
+        data.byteswap()
+    for i in range(fade):
+        data[-1 - i] = int(data[-1 - i] * i / fade)
+    if sys.byteorder != "little":
+        data.byteswap()
+    with wave.open(str(path), "wb") as w:
+        w.setparams(shape)
+        w.writeframes(data.tobytes())
+
+
 def check(path: Path, seconds: int) -> list[str]:
     """What is wrong with a made song ([] = nothing)."""
     try:
@@ -306,6 +326,10 @@ def compose(cfg, caption: str, lyrics: str | None = None, seconds: int = DEFAULT
             if rc != 0 or not made.is_file():
                 raise ComposerError(f"the sound stage stopped (code {rc}): "
                                     f"{_tail(work / 'sound.log')}")
+            try:
+                cut_long(made, seconds)
+            except (OSError, EOFError, wave.Error):
+                pass                                    # check() says what is wrong with it
             faults = check(made, int(seconds))
             if faults:
                 raise ComposerError("the song came out wrong: " + "; ".join(faults)

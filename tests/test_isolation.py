@@ -80,6 +80,27 @@ class TestPerTestPatchesRedirectTilde(unittest.TestCase):
         self.assertEqual(bad, [])
 
 
+@unittest.skipUnless(sys.platform.startswith("win"), "Windows only")
+@unittest.skipIf(os.environ.get("NEMO_TEST_WINDOWS") == "show", "asked to show the windows")
+class TestTheSuiteStaysOutOfSight(unittest.TestCase):
+    """D324: a run opened its windows on the owner's own screen."""
+
+    def test_windows_open_on_a_desktop_of_their_own(self):
+        import ctypes
+        user, name = ctypes.WinDLL("user32"), ctypes.create_unicode_buffer(256)
+        user.GetThreadDesktop.restype = ctypes.c_void_p
+        user.GetUserObjectInformationW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,
+                                                   ctypes.c_uint32, ctypes.c_void_p]
+        desk = user.GetThreadDesktop(ctypes.windll.kernel32.GetCurrentThreadId())
+        self.assertTrue(user.GetUserObjectInformationW(desk, 2, name, ctypes.sizeof(name), None))   # UOI_NAME
+        self.assertEqual(name.value, f"nemo-tests-{os.getpid()}")
+
+    def test_programs_it_starts_get_no_console_window(self):
+        import subprocess
+        usual = getattr(vars(subprocess.Popen)["__init__"], "keywords", {})
+        self.assertEqual(usual.get("creationflags"), subprocess.CREATE_NO_WINDOW)
+
+
 class TestWindowTestsRunOnWindows(unittest.TestCase):
     """D117: every window test was guarded by the X11 DISPLAY variable,
     which Windows never sets, so on the real laptop all 61 skipped and the

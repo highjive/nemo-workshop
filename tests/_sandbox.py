@@ -57,6 +57,27 @@ def has_display() -> bool:
     return bool(os.environ.get("DISPLAY"))
 
 
+def out_of_sight() -> None:
+    """On Windows the suite's windows open on a desktop of their own, never on the owner's
+    screen (they are real windows, only not shown), and the programs it starts get no
+    console window. NEMO_TEST_WINDOWS=show brings them back for watching a test."""
+    if not sys.platform.startswith("win") or os.environ.get("NEMO_TEST_WINDOWS") == "show":
+        return
+    import ctypes
+    import functools
+    import subprocess
+    subprocess.Popen.__init__ = functools.partialmethod(
+        subprocess.Popen.__init__, creationflags=subprocess.CREATE_NO_WINDOW)
+    user = ctypes.WinDLL("user32")
+    user.CreateDesktopW.restype = ctypes.c_void_p
+    user.CreateDesktopW.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_void_p,
+                                    ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    user.SetThreadDesktop.argtypes = [ctypes.c_void_p]
+    desk = user.CreateDesktopW(f"nemo-tests-{os.getpid()}", None, None, 0, 0x10000000, None)  # GENERIC_ALL
+    if not desk or not user.SetThreadDesktop(desk):
+        print("the test windows will show: Windows gave them no desktop of their own", file=sys.stderr)
+
+
 def activate() -> Path:
     """Redirect this process's home to a temporary folder. Idempotent."""
     global _home
@@ -64,6 +85,7 @@ def activate() -> Path:
         _home = Path(tempfile.mkdtemp(prefix="nemo-test-home-")).resolve()
         atexit.register(shutil.rmtree, str(_home), ignore_errors=True)
         os.environ.update(home_env(_home))
+        out_of_sight()
         # Projects made by tests are not git repositories: git's start-up
         # was most of the suite's time on the AH531 (project._no_git). The
         # tests of history turn it back on with git_on().

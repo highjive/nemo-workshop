@@ -278,7 +278,7 @@ with mock.patch.dict(os.environ, {"NEMO_WRITER_CHECK": "on"}):   # the sandbox h
 
 @unittest.skipUnless(_HARPER, "needs Harper")
 class TestWithRealHarper(unittest.TestCase):
-    """Harper v2.12.0 on the AH531."""
+    """Harper on this machine (v2.12.0 on the AH531 first; v3.4.0 now)."""
 
     def test_it_finds_the_blunderbuss_and_lets_british_spelling_be(self):
         with mock.patch.dict(os.environ, {"NEMO_WRITER_CHECK": "on"}):
@@ -286,6 +286,16 @@ class TestWithRealHarper(unittest.TestCase):
         self.assertIn(("Blunderbust", "Blunderbuss"),
                       [(l.matched, l.replacement) for l in found])
         self.assertNotIn("colour", [l.matched for l in found])
+
+    def test_v3_4_leaves_leapt_and_marks_american_spelling(self):
+        # v2.12.0 called "She leapt" a verb agreement fault (six times in the
+        # sample stories) and let "memorized" pass with the British dialect.
+        text = "She leapt onto the ledge. He memorized the map."
+        with mock.patch.dict(os.environ, {"NEMO_WRITER_CHECK": "on"}):
+            found = writer.check(text)
+        self.assertNotIn("leapt", [l.matched for l in found])
+        self.assertIn(("memorized", "memorised"),
+                      [(l.matched, l.replacement) for l in found])
 
 
 if __name__ == "__main__":

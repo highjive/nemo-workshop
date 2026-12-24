@@ -18,6 +18,11 @@ British "colour" pass; it missed "a mechanism that simulate". British
 spelling (DIALECT). Where it is not installed every check here says so and
 changes nothing.
 
+v3.4.0 since 2026-12-15 (trial against v2.12.0 on the same 19 texts: the
+same speed and findings, except that it no longer calls "She leapt" a verb
+agreement fault, and with the British dialect it marks American spellings:
+"memorized", "practiced", "fibers").
+
 Where it looks: paths.harper, else harper-cli on the PATH or beside Nemo,
 else C:/Nemo/writer (NemoWin) or /opt/nemo/writer (NemoIso).
 """
@@ -33,7 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 DIALECT = "british"
-HARPER_TAG = "v2.12.0"
+HARPER_TAG = "v3.4.0"
 # Fields of the brief that are prose (name and parts are identifiers).
 BRIEF_FIELDS = ("function", "user", "done_when", "constraints", "open_questions")
 

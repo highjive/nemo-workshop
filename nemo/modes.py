@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import signal
+import socket
 import subprocess
 import time
 import urllib.error
@@ -27,7 +28,7 @@ from .config import Config
 from .doctor import llama_binary_runs
 from .platform_probe import (IS_WINDOWS, cpu_flags, find_tool,
                              mem_available_mb, mem_total_mb, pid_alive,
-                             process_rss_mb)
+                             process_rss_mb, process_started)
 
 STATE = Path(os.environ.get("NEMO_HOME", Path.home() / ".nemo")) / "mode.pid"
 
@@ -42,7 +43,15 @@ class ModeStatus:
     def running(self) -> bool:
         # D113: not os.kill(pid, 0). On Windows that is a Ctrl+C to the
         # console, and it succeeds for a process that has already exited.
-        return pid_alive(self.pid)
+        if not pid_alive(self.pid):
+            return False
+        # D318: a process younger than Nemo's note of it is another program that
+        # Windows gave the old number to (after a restart), and stop() ended it.
+        born = process_started(self.pid)
+        try:
+            return born is None or born <= STATE.stat().st_mtime + 2
+        except OSError:
+            return True
 
 
 def current() -> ModeStatus:
@@ -227,6 +236,12 @@ def start(cfg: Config, name: str, force: bool = False) -> tuple[bool, str]:
     port = cfg.get("engine.local", "http://127.0.0.1:8080/v1")
     port = port.rsplit(":", 1)[-1].split("/")[0]
 
+    # D319: a server already there answers for the new one, so Nemo said "up"
+    # and talked to whatever model that was.
+    if not _port_free(int(port)):
+        return False, (f"port {port} is held by another program (perhaps a llama-server "
+                       "Nemo did not start). Close it, or change engine.local in config.yaml.")
+
     # Only what Nemo actually needs. An earlier revision also passed:
     #   --mlock  removed upstream (now --load-mode). The first launch on the
     #            laptop died with "invalid argument: --mlock". Locking the
@@ -318,6 +333,18 @@ def start(cfg: Config, name: str, force: bool = False) -> tuple[bool, str]:
                       f"{READY_TIMEOUT_S} s. It is not answering yet; give it a "
                       "little longer before using it.")
     return True, f"mode {name!r} up: {what}"
+
+
+def _port_free(port: int) -> bool:
+    with socket.socket() as s:
+        # Linux: a port just given up still counts as free; Windows: never share one.
+        s.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE",
+                                                socket.SO_REUSEADDR), 1)
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
 
 
 READY_TIMEOUT_S = 180

@@ -143,6 +143,11 @@ def loads(jobs: list[Job], loaded: str | None = None) -> int:
     return n
 
 
+def _finished(job: Job) -> None:
+    """Take one job off the queue as it is now: jobs may have been added (D321)."""
+    save([j for j in load() if j != job])
+
+
 def run(cfg, say=print, start_mode=None, run_job=None) -> list[tuple[Job, bool]]:
     """Run the whole queue in the Foreman's order. Returns (job, passed)."""
     from . import modes
@@ -157,6 +162,7 @@ def run(cfg, say=print, start_mode=None, run_job=None) -> list[tuple[Job, bool]]
         if j.owner in failed_owners:
             say(f"Foreman: skipped {j.label}: an earlier job of {j.owner} failed.")
             done.append((j, False))
+            _finished(j)
             continue
         if j.mode and j.mode != current:
             say(f"Foreman: loading the {j.mode} model.")
@@ -170,9 +176,8 @@ def run(cfg, say=print, start_mode=None, run_job=None) -> list[tuple[Job, bool]]
         ok = run_job(j)
         say(f"Foreman: {j.label} {'passed' if ok else 'FAILED'} ({time.time() - t:.0f} s).")
         done.append((j, ok))
+        _finished(j)
         current = _after(j, current)
         if not ok:
             failed_owners.add(j.owner)
-    finished = {id(j) for j, _ in done}
-    save([j for j in plan if id(j) not in finished])       # what is left, if it stopped
     return done
